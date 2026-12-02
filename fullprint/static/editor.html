@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AOP template editor</title>
+<style>
+  body { font: 13px system-ui, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+  header { padding: 6px 10px; background: #f1f1f1; border-bottom: 1px solid #ccc; display: flex; gap: 8px;
+           align-items: center; flex-wrap: wrap; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #stage { flex: 1; overflow: auto; background: #555; position: relative; }
+  #cv { display: block; margin: 10px auto; cursor: crosshair; }
+  aside { width: 400px; overflow: auto; border-left: 1px solid #ccc; padding: 8px; }
+  fieldset { margin: 0 0 8px; border: 1px solid #ccc; }
+  legend { font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border-bottom: 1px solid #eee; padding: 2px 3px; text-align: left; }
+  input[type=number] { width: 56px; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 3px 0; }
+  #status { margin-left: auto; color: #333; max-width: 50%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status.err { color: #b00; }
+  .sel { background: #ffe9a8; }
+  #out img { max-width: 100%; border: 1px solid #ccc; }
+  button { cursor: pointer; }
+  small { color: #666; }
+</style>
+</head>
+<body>
+<header>
+  <b>Trình dựng mockup in toàn thân</b>
+  <label>Mã đăng nhập <input id="token" size="12" placeholder="(chạy riêng: bỏ trống)"></label>
+  <select id="tpl"></select> <button id="reload">Tải lại</button>
+  <label><b>Tải ảnh áo mới</b> <input type="file" id="photo" accept="image/*"></label>
+  <input id="newid" placeholder="tên mẫu (tuỳ chọn)" size="14">
+  <label><input type="checkbox" id="autobuild" checked> AI tự dựng</label>
+  <select id="provider"><option>codex</option><option>gemini</option><option>openai</option></select>
+  <label>AI tự kiểm tra <input type="number" id="rounds" value="1" min="0" max="3"> lần</label>
+  <button id="autobtn"><b>AI dựng mẫu</b></button>
+  <span id="status"></span>
+</header>
+<main>
+  <div id="stage"><canvas id="cv"></canvas></div>
+  <aside>
+    <fieldset><legend>Xem</legend>
+      <div class="row">
+        <select id="overlay">
+          <option value="photo">ảnh gốc</option><option value="garment">vùng áo</option>
+          <option value="masks">các mảnh (thứ tự che)</option><option value="grid">lưới + ghim</option>
+          <option value="checker">bàn cờ thử in</option><option value="checker+grid" selected>bàn cờ + lưới</option>
+          <option value="shading">bóng sáng tối</option>
+        </select>
+        <label><input type="number" id="zoom" value="0.6" step="0.1" min="0.2" max="2"> phóng to</label>
+        <button id="refresh">Làm mới</button>
+      </div>
+    </fieldset>
+    <fieldset><legend>Công cụ (bấm trên ảnh)</legend>
+      <div class="row">
+        <label><input type="radio" name="mode" value="rect"> khung tách áo</label>
+        <label><input type="radio" name="mode" value="draw" checked> vẽ mảnh</label>
+        <label><input type="radio" name="mode" value="edit"> sửa viền</label>
+        <label><input type="radio" name="mode" value="pin"> ghim nếp gấp</label>
+        <label><input type="radio" name="mode" value="seam"> 2 đầu đường may</label>
+      </div>
+      <small id="hint"></small>
+    </fieldset>
+    <fieldset><legend>1. Tách áo khỏi nền</legend>
+      <div class="row"><button id="segment">Tách áo</button>
+        <label><input type="checkbox" id="skin" checked> bỏ vùng da</label></div>
+      <div class="row"><button id="shading">Lấy bóng sáng tối</button>
+        <label>độ đậm <input type="number" id="shstr" value="1" step="0.1"></label></div>
+    </fieldset>
+    <fieldset><legend>2. Các mảnh áo</legend>
+      <div class="row">tên <input id="pid" size="6" value="F"> loại
+        <select id="pcode"><option>F</option><option>B</option><option>L</option><option>R</option>
+          <option>collar</option><option>cuff</option><option>hem</option><option>hood</option>
+          <option>pocket</option><option>other</option></select>
+        z <input type="number" id="pz" value="10"> <label><input type="checkbox" id="pprint" checked> được in</label>
+      </div>
+      <div class="row"><label><input type="checkbox" id="psnap" checked> tự bám mép</label>
+        mật độ lưới <input type="number" id="pdens" value="24"> px
+        <button id="addpiece">Thêm mảnh vừa vẽ</button> <button id="clearpts">Xoá điểm</button></div>
+      <table id="pieces"></table>
+    </fieldset>
+    <fieldset><legend>3. Đường may &amp; ghim</legend>
+      <div class="row">A <select id="sa"></select> B <select id="sb"></select>
+        <button id="link">Nối đường may</button> <small>(chọn 2 đầu bằng công cụ “2 đầu đường may”)</small></div>
+      <div id="seams"></div>
+      <div class="row">Ghim của <select id="pinpiece"></select> <button id="clearpins">Xoá hết ghim</button>
+        <label><input type="checkbox" id="anchor" checked> giữ nguyên viền</label></div>
+      <div id="pins"></div>
+    </fieldset>
+    <fieldset><legend>4. Lưu bản mẫu</legend>
+      <div class="row">px mỗi cm <input type="number" id="ppu" step="0.5"> các size
+        <input id="sizes" size="22" placeholder='{"S":0.94,"M":1,"L":1.06}'> <button id="saveset">Lưu</button></div>
+      <div class="row"><input id="note" placeholder="ghi chú" size="18"> <button id="publish">Lưu bản mẫu (publish)</button>
+        <span id="versions"></span></div>
+    </fieldset>
+    <fieldset><legend>5. Ra ảnh mockup &amp; file in</legend>
+      <div class="row"><select id="dmode"><option value="pattern">hoa văn lặp</option>
+        <option value="artwork">1 hình phủ cả áo</option><option value="perPiece">mỗi mảnh 1 hình</option></select>
+        <input type="color" id="color" value="#ffffff"> bản
+        <select id="ver"><option value="">bản đã lưu mới nhất</option><option value="draft">bản nháp</option></select></div>
+      <div class="row" id="dsrc"></div>
+      <div class="row"><button id="render"><b>Ra ảnh mockup</b></button>
+        size <input id="psize" size="4" placeholder="M"> dpi <input type="number" id="dpi" value="150">
+        <button id="prints">Ra file in</button></div>
+      <div id="out"></div>
+    </fieldset>
+  </aside>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const API = location.pathname.replace(/\/editor\/?$/, '');
+let T = null, img = new Image(), pts = [], box = null, seamEnds = [], drag = null, editIdx = -1;
+const cv = $('cv'), ctx = cv.getContext('2d');
+$('token').value = localStorage.aopToken || '';
+$('token').onchange = () => localStorage.aopToken = $('token').value;
+
+function status(msg, err) { $('status').textContent = msg; $('status').className = err ? 'err' : ''; }
+async function api(method, path, body, raw) {
+  const h = {};
+  if ($('token').value) h.Authorization = 'Bearer ' + $('token').value;
+  if (body !== undefined) h['Content-Type'] = 'application/json';
+  const r = await fetch(API + path, {method, headers: h, body: body === undefined ? undefined : JSON.stringify(body)});
+  if (raw && r.ok) return r;
+  const j = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
+  if (!r.ok) { const m = (j && (j.error || j.message)) || r.statusText; status(m, true); throw new Error(m); }
+  return j;
+}
+const fileUrl = f => new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(f); });
+const tid = () => $('tpl').value;
+const mode = () => document.querySelector('input[name=mode]:checked').value;
+const hints = {rect: 'Kéo một khung quanh cái áo (bỏ quần ra ngoài), rồi bấm Tách áo.',
+  draw: 'Bấm các điểm quanh viền một mảnh (vẽ thô cũng được), rồi bấm Thêm mảnh vừa vẽ.',
+  edit: 'Bấm “sửa viền” ở dòng một mảnh, kéo các điểm, rồi bấm Lưu viền. Mảnh tách tự động (tab 2) giữ nguyên hình: kéo viền chỉ đổi cách design uốn trên mảnh.',
+  pin: 'Trên ảnh bàn cờ, nhấn vào chỗ nếp gấp và kéo tới chỗ hoa văn nên uốn tới.',
+  seam: 'Bấm 2 đầu đường may (vd. đỉnh vai và nách), rồi bấm Nối đường may.'};
+document.querySelectorAll('input[name=mode]').forEach(e => e.onchange = () => { $('hint').textContent = hints[mode()]; draw(); });
+$('hint').textContent = hints.draw;
+
+async function loadList(select) {
+  const list = await api('GET', '/templates');
+  $('tpl').innerHTML = list.map(t => `<option value="${t.id}">${t.id}${t.published ? ' (v' + t.published + ')' : ''}</option>`).join('');
+  if (select) $('tpl').value = select;
+  if (tid()) await loadTemplate();
+}
+async function loadTemplate() {
+  T = await api('GET', `/templates/${tid()}`);
+  $('ppu').value = T.pxPerUnit; $('sizes').value = JSON.stringify(T.sizes || {});
+  $('versions').textContent = (T.versions || []).map(v => 'v' + v.version).join(' ');
+  renderLists(); await showImage();
+}
+const hasPieces = () => T && T.layers.some(l => l.printable && l.mesh);
+async function showImage() {
+  if (!hasPieces() && !['photo', 'garment', 'masks'].includes($('overlay').value)) $('overlay').value = 'photo';
+  const ov = $('overlay').value;
+  const path = ov === 'photo' ? `/templates/${tid()}/image` : `/templates/${tid()}/preview?overlay=${encodeURIComponent(ov)}`;
+  try {
+    const r = await api('GET', path, undefined, true);
+    const url = URL.createObjectURL(await r.blob());
+    await new Promise(ok => { img.onload = ok; img.src = url; });
+  } catch (e) { if (ov !== 'photo') { $('overlay').value = 'photo'; return showImage(); } }
+  if (!fitted && img.naturalWidth) {  // the photo fits the window once; the zoom box changes it after
+    const room = $('stage').clientWidth - 24, roomH = $('stage').clientHeight - 24;
+    $('zoom').value = Math.max(0.2, Math.min(1, room / img.naturalWidth, roomH / img.naturalHeight)).toFixed(2);
+    fitted = true;
+  }
+  draw();
+  if (!hasPieces() && T) status('Mẫu này chưa có mảnh áo nào. Bấm “AI dựng mẫu” để AI tự làm, hoặc tự vẽ ở mục 2.');
+}
+let fitted = false;
+function scale() { return parseFloat(String($('zoom').value).replace(',', '.')) || 0.6; }
+function draw() {
+  const s = scale();
+  cv.width = img.naturalWidth * s; cv.height = img.naturalHeight * s;
+  ctx.drawImage(img, 0, 0, cv.width, cv.height);
+  ctx.lineWidth = 2;
+  if (T && mode() === 'edit' && editIdx >= 0) {
+    const l = T.layers[editIdx];
+    poly(editPoly(l), '#ff0', true, true);
+  }
+  if (pts.length) poly(pts, '#0ff', mode() !== 'draw', true);
+  if (box) { ctx.strokeStyle = '#f0f'; ctx.strokeRect(box[0] * s, box[1] * s, box[2] * s, box[3] * s); }
+  seamEnds.forEach(p => dot(p, '#ff0', 7));
+  if (drag && drag.kind === 'pin') { line(drag.from, drag.to, '#fff'); dot(drag.to, '#fff', 6); }
+}
+// the outline "sửa viền" drags: a drawn piece's own polygon; a pixel-map piece (auto build) keeps its pixels and
+// the outline is its mesh's boundary - moving it bends the design over the piece, the piece stays as tab 2 cut it
+function editPoly(l) {
+  if (Array.isArray(l.mask)) return l.mask;
+  if (!l._edit) {
+    const m = l.mesh; if (!m || !m.boundary) return (l._edit = []);
+    const step = Math.max(1, Math.round(m.boundary.length / 40));
+    l._edit = m.boundary.filter((_, i) => i % step === 0).map(i => m.points[i].slice());
+  }
+  return l._edit;
+}
+function poly(p, col, closed, dots) {
+  const s = scale(); ctx.strokeStyle = col; ctx.beginPath();
+  p.forEach(([x, y], i) => i ? ctx.lineTo(x * s, y * s) : ctx.moveTo(x * s, y * s));
+  if (closed) ctx.closePath(); ctx.stroke();
+  if (dots) p.forEach(q => dot(q, col, 4));
+}
+function dot([x, y], col, r) { const s = scale(); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x * s, y * s, r, 0, 7); ctx.fill(); }
+function line(a, b, col) { const s = scale(); ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(a[0] * s, a[1] * s); ctx.lineTo(b[0] * s, b[1] * s); ctx.stroke(); }
+function at(e) { const r = cv.getBoundingClientRect(), s = scale(); return [Math.round((e.clientX - r.left) / s * 10) / 10, Math.round((e.clientY - r.top) / s * 10) / 10]; }
+
+cv.onmousedown = async e => {
+  const p = at(e), m = mode();
+  if (m === 'rect') drag = {kind: 'rect', from: p};
+  else if (m === 'draw') { pts.push(p); draw(); }
+  else if (m === 'seam') { seamEnds = seamEnds.length >= 2 ? [p] : [...seamEnds, p]; draw(); }
+  else if (m === 'edit' && editIdx >= 0) {
+    const mask = editPoly(T.layers[editIdx]); let best = -1, bd = 12 / scale();
+    mask.forEach((q, i) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < bd) { bd = d; best = i; } });
+    if (best >= 0) drag = {kind: 'vertex', i: best};
+  } else if (m === 'pin') {
+    const loc = await api('GET', `/templates/${tid()}/locate?x=${p[0]}&y=${p[1]}`);
+    if (!loc.piece) { status('no printable piece there', true); return; }
+    $('pinpiece').value = loc.piece; renderPins();
+    drag = {kind: 'pin', piece: loc.piece, uv: loc.uv, from: p, to: p};
+  }
+};
+cv.onmousemove = e => {
+  if (!drag) return; const p = at(e);
+  if (drag.kind === 'rect') box = [Math.min(drag.from[0], p[0]), Math.min(drag.from[1], p[1]), Math.abs(p[0] - drag.from[0]), Math.abs(p[1] - drag.from[1])];
+  if (drag.kind === 'vertex') editPoly(T.layers[editIdx])[drag.i] = p;
+  if (drag.kind === 'pin') drag.to = p;
+  draw();
+};
+cv.onmouseup = async e => {
+  const d = drag; drag = null; if (!d) return;
+  if (d.kind === 'pin') {
+    const l = T.layers.find(x => x.piece === d.piece);
+    const pins = (l.pins || []).concat([{src: d.uv, dst: d.to}]);
+    await setPins(d.piece, pins);
+  }
+  draw();
+};
+cv.ondblclick = () => { if (mode() === 'draw' && pts.length > 2) $('addpiece').click(); };
+
+async function setPins(piece, pins) {
+  status('solving…');
+  const r = await api('PUT', `/templates/${tid()}/pieces/${piece}/pins`, {pins, anchorOutline: $('anchor').checked});
+  status(`pins set, solved ${r.solved.join(',')} in ${r.solve_ms} ms` + (r.warnings.length ? ' — ' + r.warnings.join('; ') : ''));
+  if (!['checker', 'checker+grid', 'grid'].includes($('overlay').value)) $('overlay').value = 'checker+grid';
+  await loadTemplate();
+}
+function renderLists() {
+  const rows = T.layers.map((l, i) => `<tr data-i="${i}" class="${i === editIdx ? 'sel' : ''}">
+    <td><b>${l.piece}</b><br><small>${l.code || ''}</small></td>
+    <td>z <input type="number" value="${l.z ?? i * 10}" data-f="z"></td>
+    <td><label><input type="checkbox" data-f="printable" ${l.printable ? 'checked' : ''}>in</label></td>
+    <td>${l.printable && l.mesh ? `xoay <input type="number" value="${l.placement?.rotate || 0}" data-f="rotate">
+        cỡ <input type="number" step="0.05" value="${l.placement?.scale || 1}" data-f="scale"><br>
+        dời <input type="number" value="${(l.placement?.offset || [0, 0])[0]}" data-f="ox"><input type="number" value="${(l.placement?.offset || [0, 0])[1]}" data-f="oy">
+        canh sợi <input type="number" value="${l.grain || 0}" data-f="grain">` : ''}</td>
+    <td><button data-a="save">lưu</button><br><button data-a="edit">sửa viền</button><br><button data-a="del">xoá</button></td></tr>`);
+  $('pieces').innerHTML = rows.join('') + (editIdx >= 0 ? `<tr><td colspan=5><button id="saveoutline">Lưu viền</button>
+    <label><input type="checkbox" id="esnap"> snap</label></td></tr>` : '');
+  $('pieces').querySelectorAll('tr[data-i]').forEach(tr => tr.querySelectorAll('button').forEach(b => b.onclick = () => pieceAction(+tr.dataset.i, b.dataset.a, tr)));
+  if ($('saveoutline')) $('saveoutline').onclick = async () => {
+    const l = T.layers[editIdx];
+    await api('PATCH', `/templates/${tid()}/pieces/${l.piece}`, {polygon: editPoly(l), snap: $('esnap').checked});
+    await loadTemplate(); status('outline saved (mesh rebuilt; relink its seams)');
+  };
+  const names = T.layers.filter(l => l.printable).map(l => `<option>${l.piece}</option>`).join('');
+  const keep = [$('sa').value, $('sb').value, $('pinpiece').value];
+  $('sa').innerHTML = $('sb').innerHTML = $('pinpiece').innerHTML = names;
+  if (keep[0]) $('sa').value = keep[0]; if (keep[1]) $('sb').value = keep[1]; if (keep[2]) $('pinpiece').value = keep[2];
+  $('seams').innerHTML = (T.seams || []).map(s => `${s.a}–${s.b}: ${s.pairs.length} vertices <button data-a="${s.a}" data-b="${s.b}">unlink</button>`).join('<br>');
+  $('seams').querySelectorAll('button').forEach(b => b.onclick = async () => { await api('DELETE', `/templates/${tid()}/seams?a=${b.dataset.a}&b=${b.dataset.b}`); await loadTemplate(); });
+  renderPins(); if (!$('dsrc').children.length || $('dmode').value === 'perPiece') renderDesignInputs();
+}
+function renderPins() {
+  const l = T && T.layers.find(x => x.piece === $('pinpiece').value);
+  const pins = (l && l.pins) || [];
+  $('pins').innerHTML = pins.map((p, i) => `#${i + 1} uv ${p.src.map(v => v.toFixed(3))} → ${p.dst.map(v => v.toFixed(0))} <button data-i="${i}">x</button>`).join('<br>');
+  $('pins').querySelectorAll('button').forEach(b => b.onclick = () => setPins(l.piece, pins.filter((_, i) => i !== +b.dataset.i)));
+}
+$('pinpiece').onchange = renderPins;
+$('clearpins').onclick = () => setPins($('pinpiece').value, []);
+async function pieceAction(i, a, tr) {
+  const l = T.layers[i];
+  if (a === 'del') { if (!confirm('Delete ' + l.piece + '?')) return; await api('DELETE', `/templates/${tid()}/pieces/${l.piece}`); editIdx = -1; return loadTemplate(); }
+  if (a === 'edit') { editIdx = editIdx === i ? -1 : i; document.querySelector('input[value=edit]').checked = true; $('hint').textContent = hints.edit; renderLists(); return draw(); }
+  const v = f => tr.querySelector(`[data-f=${f}]`);
+  await api('PATCH', `/templates/${tid()}/pieces/${l.piece}`, {z: parseFloat(v('z').value), printable: v('printable').checked});
+  if (v('rotate')) await api('PUT', `/templates/${tid()}/pieces/${l.piece}/placement`, {rotate: +v('rotate').value, scale: +v('scale').value, offset: [+v('ox').value, +v('oy').value], grain: +v('grain').value});
+  await loadTemplate(); status(l.piece + ' saved');
+}
+function renderDesignInputs() {
+  const m = $('dmode').value;
+  if (m === 'pattern') $('dsrc').innerHTML = 'ảnh hoa văn <input type="file" id="d0" data-p="pattern" accept="image/*"> mỗi ô rộng <input type="number" id="tile" value="18"> cm';
+  else if (m === 'artwork') $('dsrc').innerHTML = 'hình <input type="file" id="d0" data-p="artwork" accept="image/*">';
+  else $('dsrc').innerHTML = T.layers.filter(l => l.printable).map(l => `${l.piece} <input type="file" data-p="${l.piece}" accept="image/*">`).join('<br>');
+}
+$('dmode').onchange = renderDesignInputs;
+const chosen = {};  // the design files picked (kept when the inputs are redrawn)
+$('dsrc').addEventListener('change', async e => {
+  if (e.target.type === 'file' && e.target.files[0]) chosen[e.target.dataset.p || $('dmode').value] = await fileUrl(e.target.files[0]);
+  if (e.target.id === 'tile') chosen.tile = +e.target.value;
+});
+async function design() {
+  const m = $('dmode').value;
+  if (m === 'perPiece') {
+    const pieces = {};
+    for (const l of T.layers.filter(l => l.printable)) if (chosen[l.piece]) pieces[l.piece] = chosen[l.piece];
+    return {mode: m, pieces};
+  }
+  const f = $('d0') && $('d0').files[0];
+  const image = f ? await fileUrl(f) : chosen[m];
+  if (!image) { status('choose an image', true); throw new Error('no image'); }
+  const d = {mode: m, image};
+  if (m === 'pattern') d.tile = +($('tile') ? $('tile').value : chosen.tile || 18);
+  return d;
+}
+$('render').onclick = async () => {
+  const body = {templateId: tid(), design: await design(), color: $('color').value};
+  if ($('ver').value) body.version = $('ver').value;
+  status('đang ra ảnh…');
+  const r = await api('POST', '/render', body, true);
+  const url = URL.createObjectURL(await r.blob());
+  $('out').innerHTML = `<p>${r.headers.get('X-Render-Ms')} ms, bản ${r.headers.get('X-Template-Version')} — <a href="${url}" download="mockup.png">tải về</a></p><img src="${url}">`;
+  status('đã ra ảnh');
+};
+$('prints').onclick = async () => {
+  const body = {templateId: tid(), design: await design(), dpi: +$('dpi').value, wait: 60};
+  if ($('psize').value) body.size = $('psize').value; if ($('ver').value) body.version = $('ver').value;
+  status('đang ra file in…');
+  const j = await api('POST', '/print-files', body);
+  if (j.status !== 'done') { status(`job ${j.id}: ${j.status} ${j.error || ''}`, j.status === 'failed'); return; }
+  const tok = $('token').value;
+  $('out').innerHTML = j.result.files.map(f => `<div>${f.piece}: ${f.width}×${f.height} — ${f.shape}
+     <a href="#" data-n="${f.name}">PNG</a>${f.cutline ? ` <a href="#" data-n="${f.cutline}">cut line</a>` : ''}</div>`).join('');
+  $('out').querySelectorAll('a').forEach(a => a.onclick = async ev => {
+    ev.preventDefault(); const r = await api('GET', `/jobs/${j.id}/files/${a.dataset.n}`, undefined, true);
+    const u = URL.createObjectURL(await r.blob()); const x = document.createElement('a'); x.href = u; x.download = a.dataset.n; x.click();
+  });
+  status(`print files done in ${j.ms} ms`);
+};
+$('photo').onchange = async () => {
+  const f = $('photo').files[0]; if (!f) return;
+  const body = {imageUrl: await fileUrl(f)}; if ($('newid').value) body.id = $('newid').value;
+  const r = await api('POST', '/templates', body); status('created ' + r.id); $('overlay').value = 'photo'; await loadList(r.id);
+  if ($('autobuild').checked) await autoBuild();
+};
+async function autoBuild() {
+  status('AI đang dựng mẫu… (1–5 phút)');
+  let j = await api('POST', `/templates/${tid()}/auto`, {provider: $('provider').value, reviewRounds: +$('rounds').value});
+  while (j.status === 'queued' || j.status === 'running') {
+    j = await api('GET', `/jobs/${j.id}?wait=8`);
+    const vi = {look: 'AI đọc ảnh', segment: 'tách áo', pieces: 'chia mảnh', seams: 'nối đường may', light: 'bóng sáng tối',
+                publish: 'lưu bản mẫu'};
+    const p = (j.progress || []).map(s => vi[s.step] || s.step.replace('review', 'AI tự kiểm tra')).join(' → ');
+    status(`AI đang dựng: ${p || 'đọc ảnh'}…`);
+  }
+  if (j.status !== 'done') { status('AI dựng không xong: ' + j.error, true); return; }
+  const a = j.result.auto, rv = a.steps.filter(s => s.step.startsWith('review')).pop();
+  status(`AI đã dựng xong trong ${Math.round(a.ms / 1000)} giây` + (rv ? `, tự chấm ${rv.score}/10` : '') + ' — xem lại, sửa nếu cần rồi bấm Lưu bản mẫu');
+  $('overlay').value = 'checker'; await loadList(tid());
+}
+$('autobtn').onclick = autoBuild;
+$('reload').onclick = () => loadList(tid());
+$('tpl').onchange = () => { editIdx = -1; pts = []; fitted = false; loadTemplate(); };
+$('refresh').onclick = showImage; $('overlay').onchange = showImage; $('zoom').onchange = draw;
+$('segment').onclick = async () => {
+  status('đang tách áo…');
+  const r = await api('POST', `/templates/${tid()}/segment`, {rect: box, excludeSkin: $('skin').checked});
+  status(`garment: ${r.garment_px} px`); box = null; $('overlay').value = 'garment'; await loadTemplate();
+};
+$('shading').onclick = async () => { const r = await api('POST', `/templates/${tid()}/shading`, {strength: +$('shstr').value}); status('shading: base ' + JSON.stringify(r.shading.base_rgb)); await loadTemplate(); };
+$('addpiece').onclick = async () => {
+  if (pts.length < 3) { status('click 3+ points first', true); return; }
+  status('đang thêm mảnh…');
+  await api('POST', `/templates/${tid()}/pieces`, {piece: $('pid').value, code: $('pcode').value, z: +$('pz').value,
+    printable: $('pprint').checked, snap: $('psnap').checked, density: +$('pdens').value, polygon: pts});
+  pts = []; status('đã thêm mảnh'); $('overlay').value = 'masks'; await loadTemplate();
+};
+$('clearpts').onclick = () => { pts = []; draw(); };
+$('pcode').onchange = () => { $('pid').value = $('pcode').value; $('pprint').checked = !['collar', 'cuff', 'hem'].includes($('pcode').value); };
+$('link').onclick = async () => {
+  const body = {a: $('sa').value, b: $('sb').value}; if (seamEnds.length === 2) body.between = seamEnds;
+  const r = await api('POST', `/templates/${tid()}/seams`, body);
+  status(`linked ${r.seam.a}–${r.seam.b}: ${r.seam.pairs} vertices`); seamEnds = []; await loadTemplate();
+};
+$('saveset').onclick = async () => { await api('PATCH', `/templates/${tid()}`, {pxPerUnit: +$('ppu').value, sizes: JSON.parse($('sizes').value || '{}')}); await loadTemplate(); status('đã lưu'); };
+$('publish').onclick = async () => { const r = await api('POST', `/templates/${tid()}/publish`, {note: $('note').value}); status('đã lưu bản mẫu v' + r.version); await loadList(tid()); };
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && mode() === 'draw' && pts.length > 2) $('addpiece').click(); if (e.key === 'Escape') { pts = []; box = null; seamEnds = []; draw(); } });
+loadList(new URLSearchParams(location.search).get('t') || undefined).catch(e => status(e.message, true));
+</script>
+</body>
+</html>

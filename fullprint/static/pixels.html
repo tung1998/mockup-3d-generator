@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Sửa mảnh từng pixel</title>
+<style>
+  /* Design tokens: the same values as app.html (ONE dark, pro workspace for the whole product; keep the two in sync).
+     Text on a fill passes 4.5:1: white on --acc-btn / --ok-btn; --dim only on --panel / --bar / --bg. */
+  :root {
+    --bg: #1e1e1e; --panel: #262626; --bar: #2d2d2d; --field: #1f1f1f; --ws: #2b2b2b;
+    --ctl: #363636; --ctl-hi: #414141; --ctl-on: #4a4a4a;
+    --line: #111; --line-2: #3d3d3d;
+    --txt: #e6e6e6; --txt-2: #bdbdbd; --dim: #9e9e9e;
+    --acc: #2f80ed; --acc-btn: #1d6fd6; --acc-hi: #1a63c0; --sel: #36486b; --link: #7fb2ff;
+    --ok: #5fd38a; --ok-btn: #17703d; --warn: #f0b04a; --err: #ff8a8a; --busy: #3a5f99;
+    --r-1: 4px; --r-2: 6px; --r-3: 10px;
+    --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px; --fs-lg: 15px;
+    --h-ctl: 26px; --h-bar: 38px; --h-opt: 36px; --h-status: 24px;
+    --font: system-ui, -apple-system, 'Segoe UI', sans-serif; --mono: ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; } [hidden] { display: none !important; }
+  /* Photoshop-like: tools in a column on the left, the tool's options in one bar on top, view / navigation / pieces in
+     panels on the right, a status bar at the bottom. Dense chrome: 12px text. */
+  html, body { height: 100%; }
+  body { font: var(--fs-sm)/1.4 var(--font); margin: 0; display: grid; color: var(--txt); background: var(--bg);
+         grid-template: "top top top" var(--h-bar) "opt opt opt" var(--h-opt) "tools side canvas" 1fr "status status status" var(--h-status) / 44px 240px 1fr; }
+  .embed body, html.embed body { grid-template-rows: 0 var(--h-opt) 1fr var(--h-status); }
+  button, select, input { font: inherit; color: var(--txt); }
+  button { height: var(--h-ctl); padding: 0 9px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+    background: var(--ctl); border: 1px solid var(--line-2); border-radius: var(--r-1); cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--ctl-hi); }
+  button:active:not(:disabled) { background: var(--ctl-on); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.on { background: var(--acc-btn); border-color: var(--acc-btn); color: #fff; }
+  select, input[type=number] { background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-1); height: var(--h-ctl); padding: 0 6px; }
+  input[type=number] { width: 52px; } input[type=range] { accent-color: var(--acc); width: 96px; }
+  input[type=checkbox] { accent-color: var(--acc); }
+  :focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+  label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; color: var(--txt-2); }
+  a { color: var(--link); text-decoration: none; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  /* top bar (standalone only; embedded in the app it is hidden) */
+  #top { grid-area: top; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--bar); border-bottom: 1px solid var(--line); }
+  #top .title { font-weight: 600; font-size: var(--fs-lg); } #top .sp { flex: 1; }
+  /* the save button is the primary action only while there is something to save (neutral when saved); fixed width,
+     so its label changes never move the bar */
+  #save { background: var(--ctl); border-color: var(--line-2); color: var(--txt); font-weight: 600; min-width: 132px; gap: 6px; }
+  #save:hover:not(:disabled) { background: var(--ctl-hi); }
+  #save.dirty { background: var(--acc-btn); border-color: var(--acc-btn); color: #fff; }
+  #save.dirty:hover:not(:disabled) { background: var(--acc-hi); border-color: var(--acc-hi); }
+  #save.dirty::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+  #save.busy { background: var(--busy); border-color: var(--busy); cursor: progress; }
+  #save.busy::before { content: ''; width: 11px; height: 11px; border: 2px solid #fff6; border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+  #save.done { background: var(--ok-btn); border-color: var(--ok-btn); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  /* options bar: the current tool's name, then only the options of that tool */
+  #opts { grid-area: opt; display: flex; align-items: center; padding: 0 8px; background: var(--bar); border-bottom: 1px solid var(--line); overflow-x: auto; white-space: nowrap; }
+  #opts .grp { display: flex; gap: 6px; align-items: center; padding: 0 12px; border-right: 1px solid var(--line-2); height: 24px; }
+  #opts .grp:last-child { border-right: 0; }
+  #opts .cur { font-weight: 600; color: #fff; min-width: 84px; }
+  .seg { display: inline-flex; } .seg button { border-radius: 0; } .seg button:first-child { border-radius: var(--r-1) 0 0 var(--r-1); }
+  .seg button:last-child { border-radius: 0 var(--r-1) var(--r-1) 0; } .seg button + button { border-left: 0; }
+  .seg button.on { background: var(--acc-btn); border-color: var(--acc-btn); color: #fff; }
+  /* tools: one line icon each (stroke = the text colour), a clear selected state */
+  #tools { grid-area: tools; background: var(--bar); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 6px 0; gap: 2px; }
+  #tools button { width: 34px; height: 32px; padding: 0; border: 1px solid transparent; background: transparent; color: var(--txt-2); border-radius: var(--r-2); }
+  #tools button:hover:not(:disabled) { background: var(--ctl); color: var(--txt); }
+  #tools button.on { background: var(--sel); border-color: var(--acc); color: #fff; }
+  #tools hr { width: 26px; border: 0; border-top: 1px solid var(--line-2); margin: 4px 0; }
+  svg.ic { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  /* canvas */
+  #wrap { grid-area: canvas; position: relative; overflow: hidden; background: var(--ws); }
+  canvas#view { position: absolute; inset: 0; width: 100%; height: 100%; cursor: none; }
+  #toast { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: #111e; color: #fff; padding: 7px 14px;
+           border-radius: var(--r-2); font-size: var(--fs-md); pointer-events: none; opacity: 0; transition: opacity .25s; border-left: 3px solid var(--ok);
+           box-shadow: 0 6px 18px #0008; }
+  #toast.show { opacity: 1; } #toast.err { border-left-color: var(--err); }
+  /* right panels: each header is a small caps label on the bar colour */
+  #side { grid-area: side; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; min-height: 0; }
+  .pnl { border-bottom: 1px solid var(--line); }
+  .pnl h3 { margin: 0; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--dim);
+            background: var(--bar); padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  .pnl .body { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .pnl .row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  /* the pieces as layers: eye, colour, name, px count, download; the chosen one highlighted */
+  #pal { display: flex; flex-direction: column; }
+  .lyr { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .lyr:hover { background: #333; } .lyr.on { background: var(--sel); }
+  .lyr .eye { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; color: var(--txt-2); border-radius: var(--r-1); flex: none; }
+  .lyr .eye:hover { color: #fff; background: var(--ctl); }
+  .lyr .eye.off { color: var(--dim); opacity: .5; }
+  .lyr .eye svg.ic { width: 15px; height: 15px; }
+  .lyr i { width: 20px; height: 20px; border-radius: var(--r-1); border: 1px solid #000a; flex: none; }
+  .lyr .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lyr .px { color: var(--txt-2); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+  .lyr a { color: var(--txt-2); padding: 0 2px; } .lyr a:hover { color: #fff; }
+  #addLyr { margin: 8px; height: 26px; width: calc(100% - 16px); border-style: dashed; background: transparent; color: var(--link); }
+  #addLyr:hover:not(:disabled) { background: #2c3a52; }
+  #addMenu { margin: 0 8px 8px; background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-2); display: flex; flex-direction: column; padding: 2px; }
+  #addMenu button { background: transparent; border: 0; text-align: left; display: flex; gap: 8px; align-items: center; height: 28px; justify-content: flex-start; }
+  #addMenu button:hover:not(:disabled) { background: var(--ctl-hi); }
+  #addMenu i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid #000a; flex: none; }
+  /* status bar */
+  #statusbar { grid-area: status; display: flex; align-items: center; gap: 14px; padding: 0 12px; background: var(--bar); border-top: 1px solid var(--line); color: var(--dim); font-size: var(--fs-xs); }
+  #info { font: var(--fs-xs)/1 var(--mono); color: var(--txt); min-width: 260px; }
+  #status { color: var(--txt); } #status.err { color: var(--err); } #status.ok { color: var(--ok); }
+  #help { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .embed #top { display: none; }
+</style>
+</head>
+<body>
+<div id="top">
+  <a id="back" href="#">← Danh sách</a><span class="title" id="name"></span><span class="sp"></span>
+</div>
+<div id="opts">
+  <div class="grp"><span class="cur" id="curTool">Bút</span></div>
+  <div class="grp" data-for="brush erase">Cỡ <input id="size" type="range" min="1" max="150" value="12"><input id="sizen" type="number" min="1" max="150" value="12">px</div>
+  <div class="grp" data-for="brush lasso rect wand pen" title="Thêm vào mảnh đang chọn hay xoá khỏi nó (X)">
+    <span class="seg"><button id="mAdd" class="on">＋ Tô thêm</button><button id="mSub">－ Tẩy</button></span></div>
+  <div class="grp" data-for="lasso pen">Mượt viền <select id="smooth" title="Làm tròn đường lasso / pen trước khi áp"><option value="0" selected>tắt</option>
+    <option value="1">nhẹ</option><option value="2">vừa</option><option value="4">mạnh</option></select></div>
+  <div class="grp" data-for="wand">Độ lệch màu ±<input id="tol" type="number" min="2" max="120" value="30"></div>
+  <div class="grp" data-for="pen"><span style="color:var(--dim)">bấm: điểm góc · bấm-kéo: điểm cong · Alt+bấm điểm: tắt/bật cong · Ctrl+kéo: sửa điểm · bấm điểm đầu: đóng · Enter: áp · Esc: huỷ</span></div>
+  <div class="grp" data-for="brush erase lasso rect wand pen fill"><label title="Tô chỉ vào chỗ trống hoặc mảnh đang chọn; tẩy chỉ xoá mảnh đang chọn"><input id="protect" type="checkbox"> Không đè mảnh khác</label></div>
+  <div class="grp" style="margin-left:auto;border-right:0">
+    <button id="undo" title="Hoàn tác (Ctrl+Z)">↶</button><button id="redo" title="Làm lại (Ctrl+Shift+Z)">↷</button>
+    <button id="save" title="Lưu & dựng lại các lớp (Ctrl+S)">Lưu</button></div>
+</div>
+<div id="tools">
+  <button data-tool="pan" title="Kéo khung nhìn (H, hoặc giữ Space)" aria-label="Kéo khung nhìn"><svg class="ic" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15"/></svg></button>
+  <hr>
+  <button data-tool="brush" title="Bút (B) · Shift+bấm: kẻ thẳng" aria-label="Bút"><svg class="ic" viewBox="0 0 24 24"><path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/></svg></button>
+  <button data-tool="erase" title="Tẩy (E)" aria-label="Tẩy"><svg class="ic" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7M5 11l9 9"/></svg></button>
+  <hr>
+  <button data-tool="lasso" title="Lasso: khoanh tự do (L)" aria-label="Lasso"><svg class="ic" viewBox="0 0 24 24"><path d="M7 22a5 5 0 0 1-2-4"/><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/><circle cx="5" cy="19" r="1"/></svg></button>
+  <button data-tool="rect" title="Khung chữ nhật (M)" aria-label="Khung chữ nhật"><svg class="ic" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="1" stroke-dasharray="3 2.5"/></svg></button>
+  <button data-tool="wand" title="Đũa thần: vùng cùng màu (W)" aria-label="Đũa thần"><svg class="ic" viewBox="0 0 24 24"><path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M17.8 6.2 19 5M12.2 6.2 11 5M3 21l9-9"/></svg></button>
+  <button data-tool="pen" title="Pen Bézier (P)" aria-label="Pen"><svg class="ic" viewBox="0 0 24 24"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><path d="m2 2 7.6 7.6"/><circle cx="11" cy="11" r="2"/></svg></button>
+  <hr>
+  <button data-tool="fill" title="Đổ màu vùng mảnh liền (G)" aria-label="Đổ màu"><svg class="ic" viewBox="0 0 24 24"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11z"/><path d="M5 2l5 5M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4z"/></svg></button>
+  <button data-tool="pick" title="Hút mảnh dưới con trỏ (I, hoặc giữ Alt)" aria-label="Hút mảnh"><svg class="ic" viewBox="0 0 24 24"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4z"/></svg></button>
+</div>
+<div id="wrap"><canvas id="view"></canvas><div id="toast"></div></div>
+<div id="side">
+  <div class="pnl" id="pPieces" style="flex:1 0 auto"><h3>Mảnh (lớp)</h3><div id="pal"></div>
+    <button id="addLyr">＋ Tạo mảnh</button><div id="addMenu" hidden></div></div>
+  <div class="pnl"><h3>Hiển thị</h3><div class="body">
+    <div class="row">Nền <select id="photo"><option value="white" selected>Ảnh áo trắng</option><option value="garment">Áo trắng (tách nền)</option></select></div>
+    <div class="row">Lớp màu <input id="alpha" type="range" min="0" max="100" value="30"></div>
+    <div class="row"><button id="outline" title="Chỉ hiện viền mảnh (O)">Chỉ viền</button>
+      <label title="Bật: thấy đúng từng pixel (lưới pixel khi phóng to)"><input id="pixelView" type="checkbox"> Từng pixel</label></div>
+  </div></div>
+  <div class="pnl"><h3>Điều hướng</h3><div class="body">
+    <div class="row"><span class="seg"><button id="zOut" title="Thu nhỏ (-)">－</button><button id="zPct" disabled style="opacity:1;min-width:58px">100%</button><button id="zIn" title="Phóng to (+)">＋</button></span>
+      <button id="zFit" title="Vừa khung (0)">Vừa khung</button></div>
+  </div></div>
+</div>
+<div id="statusbar"><span id="info"></span><span id="status"></span>
+  <span id="help">Space: kéo · Lăn: phóng to · [ ]: cỡ bút · X: tô/tẩy · V: ẩn lớp màu · O: chỉ viền · Ctrl+Z / Ctrl+S</span></div>
+<script>
+const $ = id => document.getElementById(id);
+const API = location.pathname.replace(/\/pixels\/?$/, '');
+const Q = new URLSearchParams(location.search), TID = Q.get('t'), EMBED = Q.get('embed') === '1';
+if (EMBED) document.documentElement.classList.add('embed');
+if (Q.get('nopal') === '1') document.documentElement.classList.add('nopal');  // the app lists the pieces above
+const VI = {none: 'Không phải áo', F: 'Thân trước', B: 'Thân sau', L: 'Tay trái (người mặc)', R: 'Tay phải (người mặc)', collar: 'Cổ',
+  cuff: 'Bo tay', cuffL: 'Bo tay trái', cuffR: 'Bo tay phải', hem: 'Bo gấu', hood: 'Mũ', pocket: 'Túi'};
+const token = localStorage.aop_token || '';
+async function api(method, path, body, raw) {
+  const h = {}; if (token) h.Authorization = 'Bearer ' + token;
+  if (body !== undefined) h['Content-Type'] = 'application/json';
+  const r = await fetch(API + path, {method, headers: h, body: body === undefined ? undefined : JSON.stringify(body)});
+  if (raw && r.ok) return r;
+  const j = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
+  if (!r.ok) throw new Error((j && (j.error || j.message)) || r.statusText);
+  return j;
+}
+const loadImg = async path => { const r = await api('GET', path, undefined, true); const im = new Image();
+  im.src = URL.createObjectURL(await r.blob()); await im.decode(); return im; };
+const status = (t, cls = '') => { $('status').textContent = t; $('status').className = cls; };
+
+let W = 0, H = 0, lab = null, legend = [], sel = 1, tool = 'brush', zoom = 1, px = 0, py = 0, dirty = false;
+let photos = {}, showOverlay = true, outlineOnly = false;
+const view = $('view'), ctx = view.getContext('2d');
+const ov = document.createElement('canvas'), ovx = ov.getContext('2d');
+let ovData = null;
+const undoStack = [], redoStack = [];
+
+function rgbOf(v) { return legend[v] ? legend[v].rgb : [0, 0, 0]; }
+// --- overlay (the label map as colour, transparent where not garment) -------------------------------------------------
+function paintOverlay(x0 = 0, y0 = 0, x1 = W, y1 = H) {
+  x0 = Math.max(0, x0 - 1); y0 = Math.max(0, y0 - 1); x1 = Math.min(W, x1 + 1); y1 = Math.min(H, y1 + 1);
+  const d = ovData.data;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = y * W + x, v = lab[i], o = i * 4;
+    let show = v > 0 && !hidden.has(v);
+    if (show && outlineOnly) show = (x > 0 && lab[i - 1] !== v) || (x < W - 1 && lab[i + 1] !== v) ||
+      (y > 0 && lab[i - W] !== v) || (y < H - 1 && lab[i + W] !== v);
+    if (!show) { d[o + 3] = 0; continue; }
+    const c = rgbOf(v); d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = outlineOnly || v === sel ? 255 : 80;  // the chosen piece stands out
+  }
+  ovx.putImageData(ovData, 0, 0, x0, y0, x1 - x0, y1 - y0);
+}
+// --- view ---------------------------------------------------------------------------------------------------------------
+let mouse = null, drawQueued = false;
+// one redraw per frame however many events ask for it (a pointermove fires far more often than the screen refreshes)
+function draw() { if (drawQueued) return; drawQueued = true; requestAnimationFrame(() => { drawQueued = false; drawNow(); }); }
+function drawNow() {
+  if (shownZoom !== zoom) { shownZoom = zoom; const z = Math.round(zoom * 100) + '%'; $('zPct').textContent = z;
+    $('info').textContent = $('info').textContent.replace(/\d+%$/, z); }
+  const r = view.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  if (view.width !== Math.round(r.width * dpr)) { view.width = Math.round(r.width * dpr); view.height = Math.round(r.height * dpr); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#2b2b2b'; ctx.fillRect(0, 0, view.width, view.height);
+  ctx.setTransform(zoom * dpr, 0, 0, zoom * dpr, px * dpr, py * dpr);
+  // only the visible part of the photo and the map is drawn (zoomed in, the rest is off screen: drawing it all lagged)
+  const vx0 = Math.max(0, Math.floor(-px / zoom) - 1), vy0 = Math.max(0, Math.floor(-py / zoom) - 1);
+  const vx1 = Math.min(W, Math.ceil((r.width - px) / zoom) + 1), vy1 = Math.min(H, Math.ceil((r.height - py) / zoom) + 1);
+  const vw = vx1 - vx0, vh = vy1 - vy0;
+  ctx.imageSmoothingEnabled = zoom < 2;
+  const ph = photos[$('photo').value] || photos.base;
+  if (ph && vw > 0 && vh > 0) { const kx = ph.naturalWidth / W, ky = ph.naturalHeight / H;
+    ctx.drawImage(ph, vx0 * kx, vy0 * ky, vw * kx, vh * ky, vx0, vy0, vw, vh); }
+  // the map is whole px: shown smooth (as the mockup will be, its edges anti-aliased) unless "Từng pixel" is on;
+  // zoomed in past 3x its px are big squares anyway: no smoothing (it is the costly part)
+  ctx.imageSmoothingEnabled = !$('pixelView').checked && zoom < 3; ctx.imageSmoothingQuality = 'low';
+  if (showOverlay && vw > 0 && vh > 0) { ctx.globalAlpha = outlineOnly ? 1 : $('alpha').value / 100;
+    ctx.drawImage(ov, vx0, vy0, vw, vh, vx0, vy0, vw, vh); ctx.globalAlpha = 1; }
+  ctx.imageSmoothingEnabled = false;
+  if (zoom >= 10 && $('pixelView').checked) {  // the pixel grid
+    const x0 = Math.max(0, Math.floor(-px / zoom)), y0 = Math.max(0, Math.floor(-py / zoom));
+    const x1 = Math.min(W, Math.ceil((r.width - px) / zoom)), y1 = Math.min(H, Math.ceil((r.height - py) / zoom));
+    ctx.strokeStyle = 'rgba(0,0,0,.18)'; ctx.lineWidth = 1 / zoom; ctx.beginPath();
+    for (let x = x0; x <= x1; x++) { ctx.moveTo(x, y0); ctx.lineTo(x, y1); }
+    for (let y = y0; y <= y1; y++) { ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
+    ctx.stroke();
+  }
+  ctx.lineWidth = 1.5 / zoom; const col = mode === 'add' && tool !== 'erase' ? '#22d3ee' : '#f87171';
+  if (shape && shape.pts.length > 1) {  // lasso / rectangle being dragged
+    ctx.strokeStyle = col; ctx.setLineDash([5 / zoom, 4 / zoom]); ctx.beginPath();
+    const pts = shape.kind === 'rect' ? [shape.pts[0], [shape.pts[1][0], shape.pts[0][1]], shape.pts[1], [shape.pts[0][0], shape.pts[1][1]]] : shape.pts;
+    pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (pen && pen.a.length) {
+    const line = penPolyline(); ctx.strokeStyle = col; ctx.setLineDash([5 / zoom, 3 / zoom]); ctx.beginPath();
+    line.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); if (pen.closed) ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+    if (!pen.closed && mouse) { const l = pen.a[pen.a.length - 1]; ctx.strokeStyle = '#60a5fa'; ctx.beginPath(); ctx.moveTo(...l.p); ctx.lineTo(...mouse.img); ctx.stroke(); }
+    for (const A of pen.a) {
+      ctx.strokeStyle = '#93c5fd';
+      for (const h of [A.hi, A.ho]) if (h[0] || h[1]) { const q = add2(A.p, h); ctx.beginPath(); ctx.moveTo(...A.p); ctx.lineTo(...q); ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(q[0], q[1], 3.5 / zoom, 0, 7); ctx.fill(); ctx.stroke(); }
+      const s = 7 / zoom; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#1d4ed8'; ctx.fillRect(A.p[0] - s / 2, A.p[1] - s / 2, s, s); ctx.strokeRect(A.p[0] - s / 2, A.p[1] - s / 2, s, s);
+    }
+  }
+  if (space || pan) { /* panning: the hand cursor, no brush outline */ }
+  else if (mouse && (tool === 'brush' || tool === 'erase')) {  // the brush: exactly the pixels it will paint
+    const s = +$('size').value, [cx, cy] = mouse.img;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 / zoom; ctx.setLineDash([4 / zoom, 3 / zoom]);
+    if (s <= 2) { const b = stampBox(cx, cy, s); ctx.strokeRect(b[0], b[1], s, s); }
+    else { ctx.beginPath(); ctx.arc(Math.floor(cx) + .5, Math.floor(cy) + .5, s / 2, 0, 7); ctx.stroke(); }
+    ctx.setLineDash([]);
+  } else if (mouse) {
+    const [cx, cy] = mouse.img; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 / zoom;
+    ctx.strokeRect(Math.floor(cx), Math.floor(cy), 1, 1);
+  }
+}
+const toImg = (cx, cy) => [(cx - px) / zoom, (cy - py) / zoom];
+function fit() {
+  const r = view.getBoundingClientRect(); zoom = Math.min(r.width / W, r.height / H) * 0.96;
+  px = (r.width - W * zoom) / 2; py = (r.height - H * zoom) / 2; draw(); $('zPct').textContent = Math.round(zoom * 100) + '%';
+}
+function zoomAt(cx, cy, z) {
+  z = Math.max(0.05, Math.min(48, z)); const [ix, iy] = toImg(cx, cy);
+  zoom = z; px = cx - ix * zoom; py = cy - iy * zoom; draw();
+}
+let shownZoom = -1;  // the % labels follow the zoom once per frame (writing them on every wheel event cost a layout each)
+// --- painting -----------------------------------------------------------------------------------------------------------
+let stroke = null;  // {idx: Map(index -> old value), box}
+function stampBox(cx, cy, s) { return [Math.floor(cx) - Math.floor((s - 1) / 2), Math.floor(cy) - Math.floor((s - 1) / 2)]; }
+function setPx(i, v) {
+  if (lab[i] === v) return false;
+  const p = +$('protect').checked;
+  if (p && v !== 0 && lab[i] !== 0 && lab[i] !== sel) return false;  // adding: only into empty or the chosen piece
+  if (p && v === 0 && lab[i] !== sel) return false;                   // removing: only the chosen piece
+  if (!stroke.idx.has(i)) stroke.idx.set(i, lab[i]);
+  lab[i] = v; return true;
+}
+function stamp(cx, cy) {
+  const s = +$('size').value, v = tool === 'erase' || mode === 'sub' ? 0 : sel, [bx, by] = stampBox(cx, cy, s);
+  const ccx = bx + s / 2, ccy = by + s / 2, r2 = (s / 2) * (s / 2);
+  let any = false;
+  for (let y = by; y < by + s; y++) { if (y < 0 || y >= H) continue;
+    for (let x = bx; x < bx + s; x++) { if (x < 0 || x >= W) continue;
+      if (s > 2) { const dx = x + .5 - ccx, dy = y + .5 - ccy; if (dx * dx + dy * dy > r2) continue; }
+      if (setPx(y * W + x, v)) any = true; } }
+  if (any) { const b = stroke.box; b[0] = Math.min(b[0], bx); b[1] = Math.min(b[1], by);
+    b[2] = Math.max(b[2], bx + s); b[3] = Math.max(b[3], by + s); paintOverlay(bx, by, bx + s, by + s); }
+}
+function line(a, b) {
+  const s = +$('size').value, n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / Math.max(0.5, s / 4)));
+  for (let k = 1; k <= n; k++) stamp(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n);
+}
+function fill(x, y) {
+  x = Math.floor(x); y = Math.floor(y); if (x < 0 || y < 0 || x >= W || y >= H) return;
+  const from = lab[y * W + x], to = sel; if (from === to) return;
+  const q = [y * W + x]; let x0 = x, y0 = y, x1 = x, y1 = y;
+  while (q.length) { const i = q.pop(); if (lab[i] !== from) continue;
+    stroke.idx.set(i, from); lab[i] = to; const yy = (i / W) | 0, xx = i - yy * W;
+    x0 = Math.min(x0, xx); x1 = Math.max(x1, xx); y0 = Math.min(y0, yy); y1 = Math.max(y1, yy);
+    if (xx > 0) q.push(i - 1); if (xx < W - 1) q.push(i + 1); if (yy > 0) q.push(i - W); if (yy < H - 1) q.push(i + W); }
+  stroke.box = [x0, y0, x1 + 1, y1 + 1]; paintOverlay(x0, y0, x1 + 1, y1 + 1);
+}
+// --- shapes: lasso / rectangle / wand / pen fill an area, added to the chosen piece or removed from it ----------------------
+let mode = 'add', shape = null, lastPt = null;  // shape: {kind, pts} while dragging a lasso / rectangle
+function setMode(m) { mode = m; if (m === 'add' && tool === 'erase') { tool = 'brush'; document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === 'brush')); } $('mAdd').classList.toggle('on', m === 'add'); $('mSub').classList.toggle('on', m === 'sub'); draw(); }
+function chaikin(pts, n) {  // edge smoothing: corner cutting, n rounds, closed polygon
+  for (let k = 0; k < n && pts.length > 3; k++) {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length];
+      out.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]); }
+    pts = out;
+  }
+  return pts;
+}
+function applyArea(mask, bx, by, bw, bh) {  // mask: 1 per px of the box [bx, by, bw, bh]
+  stroke = {idx: new Map(), box: [W, H, 0, 0]};
+  const v = mode === 'add' ? sel : 0; let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (let y = 0; y < bh; y++) { const yy = by + y; if (yy < 0 || yy >= H) continue;
+    for (let x = 0; x < bw; x++) { const xx = bx + x; if (xx < 0 || xx >= W || !mask[y * bw + x]) continue;
+      if (setPx(yy * W + xx, v)) { x0 = Math.min(x0, xx); y0 = Math.min(y0, yy); x1 = Math.max(x1, xx + 1); y1 = Math.max(y1, yy + 1); } } }
+  if (x1 > x0) { stroke.box = [x0, y0, x1, y1]; paintOverlay(x0, y0, x1, y1); }
+  endStroke(); draw();
+}
+function fillPolygon(pts, smoothN = 0) {  // the px whose centre is inside the polygon (image px coords)
+  if (pts.length < 3) return;
+  pts = chaikin(pts, smoothN);
+  const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+  const bx = Math.max(0, Math.floor(Math.min(...xs))), by = Math.max(0, Math.floor(Math.min(...ys)));
+  const bw = Math.min(W, Math.ceil(Math.max(...xs)) + 1) - bx, bh = Math.min(H, Math.ceil(Math.max(...ys)) + 1) - by;
+  if (bw < 1 || bh < 1) return;
+  const c = document.createElement('canvas'); c.width = bw; c.height = bh; const g = c.getContext('2d');
+  g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x - bx - .5, y - by - .5) : g.moveTo(x - bx - .5, y - by - .5)); g.closePath();
+  g.fillStyle = '#000'; g.fill();
+  const d = g.getImageData(0, 0, bw, bh).data, m = new Uint8Array(bw * bh);
+  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] >= 128 ? 1 : 0;
+  applyArea(m, bx, by, bw, bh);
+}
+const photoPx = {};
+function photoData() {
+  const key = photos[$('photo').value] ? $('photo').value : 'base', ph = photos[key];
+  if (!photoPx[key]) { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+    g.drawImage(ph, 0, 0, W, H); photoPx[key] = g.getImageData(0, 0, W, H).data; }
+  return photoPx[key];
+}
+function wand(x, y) {  // the connected px of about the seed's colour on the photo, holes inside filled
+  x = Math.floor(x); y = Math.floor(y); if (x < 0 || y < 0 || x >= W || y >= H) return;
+  const d = photoData(), tol = +$('tol').value, s0 = (y * W + x) * 4, r0 = d[s0], g0 = d[s0 + 1], b0 = d[s0 + 2];
+  const seen = new Uint8Array(W * H), q = [y * W + x]; let x0 = x, y0 = y, x1 = x, y1 = y, n = 0;
+  seen[y * W + x] = 1;
+  while (q.length) { const i = q.pop(), o = i * 4;
+    if (Math.max(Math.abs(d[o] - r0), Math.abs(d[o + 1] - g0), Math.abs(d[o + 2] - b0)) > tol) { seen[i] = 2; continue; }
+    n++; const yy = (i / W) | 0, xx = i - yy * W;
+    x0 = Math.min(x0, xx); x1 = Math.max(x1, xx); y0 = Math.min(y0, yy); y1 = Math.max(y1, yy);
+    for (const j of [xx > 0 ? i - 1 : -1, xx < W - 1 ? i + 1 : -1, yy > 0 ? i - W : -1, yy < H - 1 ? i + W : -1])
+      if (j >= 0 && !seen[j]) { seen[j] = 1; q.push(j); } }
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1, m = new Uint8Array(bw * bh);
+  for (let yy = 0; yy < bh; yy++) for (let xx = 0; xx < bw; xx++) m[yy * bw + xx] = seen[(yy + y0) * W + xx + x0] === 1 ? 1 : 0;
+  // holes: what the outside cannot reach from the box border
+  const out = new Uint8Array(bw * bh), st = [];
+  for (let xx = 0; xx < bw; xx++) { st.push(xx, (bh - 1) * bw + xx); } for (let yy = 0; yy < bh; yy++) { st.push(yy * bw, yy * bw + bw - 1); }
+  while (st.length) { const i = st.pop(); if (out[i] || m[i]) continue; out[i] = 1; const yy = (i / bw) | 0, xx = i - yy * bw;
+    if (xx > 0) st.push(i - 1); if (xx < bw - 1) st.push(i + 1); if (yy > 0) st.push(i - bw); if (yy < bh - 1) st.push(i + bw); }
+  for (let i = 0; i < m.length; i++) if (!out[i]) m[i] = 1;
+  applyArea(m, x0, y0, bw, bh); status(`Đũa thần: ${n} px`);
+}
+// --- pen: anchors {p, hi, ho} (in / out handles, relative), closed or open ----------------------------------------------
+// --- layers panel: the pieces present in the map (+ any just created), each with an eye and its PNG ---------------------
+let layerFiles = [], extra = new Set(), hidden = new Set(), counts = null;
+function countPieces() { counts = new Uint32Array(legend.length); for (let i = 0; i < lab.length; i++) counts[lab[i]]++; }
+function renderLayers() {
+  if (!legend.length || !lab) return;
+  const present = legend.slice(1).filter(l => (counts && counts[l.value] > 0) || extra.has(l.value) || l.value === sel);
+  const filesOf = n => layerFiles.filter(f => f === n || (f.startsWith(n) && /^[LR]\d*$/.test(f.slice(n.length))));
+  $('pal').innerHTML = present.map(l => `<div class="lyr ${l.value === sel ? 'on' : ''}" data-v="${l.value}">
+      <span class="eye ${hidden.has(l.value) ? 'off' : ''}" data-eye="${l.value}" title="Ẩn / hiện lớp màu của mảnh này"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span>
+      <i style="background:rgb(${l.rgb})"></i><span class="nm">${VI[l.piece] || l.piece}</span>
+      <span class="px">${counts ? (counts[l.value] / 1000).toFixed(0) + 'k' : ''}</span>
+      ${filesOf(l.piece).map(f => `<a href="#" data-dl="${f}" title="Tải lớp ${VI[f] || f} (PNG nền trong suốt)">⬇</a>`).join('')}</div>`).join('');
+  document.querySelectorAll('#pal .lyr').forEach(r => r.onclick = e => {
+    if (e.target.dataset.eye) { const v = +e.target.dataset.eye; hidden.has(v) ? hidden.delete(v) : hidden.add(v); paintOverlay(); draw(); renderLayers(); return; }
+    if (e.target.dataset.dl) return;
+    setSel(+r.dataset.v); });
+  document.querySelectorAll('#pal a[data-dl]').forEach(a => a.onclick = async e => { e.preventDefault(); e.stopPropagation();
+    const r = await api('GET', `/templates/${TID}/layers/${a.dataset.dl}`, undefined, true); const x = document.createElement('a');
+    x.href = URL.createObjectURL(await r.blob()); x.download = `${TID}-${a.dataset.dl}.png`; x.click(); });
+  const free = legend.slice(1).filter(l => !present.includes(l));
+  $('addLyr').style.display = free.length ? '' : 'none';
+  $('addMenu').innerHTML = '<div style="padding:6px 10px;color:var(--dim)">Chọn màu cho mảnh mới</div>' + free.map(l =>
+    `<button data-v="${l.value}"><i style="background:rgb(${l.rgb})"></i>${VI[l.piece] || l.piece}</button>`).join('');
+  $('addMenu').querySelectorAll('button').forEach(b => b.onclick = () => { const v = +b.dataset.v; extra.add(v); $('addMenu').hidden = true;
+    setSel(v); if (!['brush', 'lasso', 'rect', 'wand', 'pen', 'fill'].includes(tool)) setTool('brush'); setMode('add'); });
+}
+let pen = null, penHist = [], penRedo = [];
+const penCopy = () => pen ? JSON.parse(JSON.stringify({a: pen.a, closed: pen.closed})) : null;
+function penSave() { penHist.push(penCopy()); if (penHist.length > 200) penHist.shift(); penRedo.length = 0; }
+function penUndo() { if (!penHist.length) return false; penRedo.push(penCopy()); const s0 = penHist.pop();
+  pen = s0 && s0.a.length ? {...s0} : null; draw(); return true; }
+function penRedoStep() { if (!penRedo.length) return false; penHist.push(penCopy()); const s0 = penRedo.pop();
+  pen = s0 && s0.a.length ? {...s0} : null; draw(); return true; }  // {a: [{p, hi, ho}], closed, drag: {kind, i}}
+const add2 = (a, b) => [a[0] + b[0], a[1] + b[1]], sub2 = (a, b) => [a[0] - b[0], a[1] - b[1]];
+function penPolyline() {
+  const a = pen.a, out = [], n = pen.closed ? a.length : a.length - 1;
+  for (let k = 0; k < n; k++) { const A = a[k], B = a[(k + 1) % a.length];
+    const p0 = A.p, p1 = add2(A.p, A.ho), p2 = add2(B.p, B.hi), p3 = B.p;
+    for (let t = 0; t < 1; t += 1 / 24) { const u = 1 - t;
+      out.push([u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
+                u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1]]); } }
+  if (!pen.closed && a.length) out.push(a[a.length - 1].p);
+  return out;
+}
+function penApply() { if (!pen || pen.a.length < 3) return; fillPolygon(penPolyline(), 0); pen = null; penHist = []; penRedo = []; status('Đã áp vùng pen'); draw(); }
+function penHit(p) {  // the anchor / handle under the pointer
+  const r = 7 / zoom;
+  for (let i = pen.a.length - 1; i >= 0; i--) { const A = pen.a[i];
+    if (Math.hypot(...sub2(add2(A.p, A.ho), p)) < r && (A.ho[0] || A.ho[1])) return {kind: 'ho', i};
+    if (Math.hypot(...sub2(add2(A.p, A.hi), p)) < r && (A.hi[0] || A.hi[1])) return {kind: 'hi', i};
+    if (Math.hypot(...sub2(A.p, p)) < r) return {kind: 'a', i}; }
+  return null;
+}
+const snap45 = (v, on) => { if (!on) return v; const l = Math.hypot(...v), a = Math.round(Math.atan2(v[1], v[0]) / (Math.PI / 4)) * (Math.PI / 4); return [Math.cos(a) * l, Math.sin(a) * l]; };
+function endStroke() {
+  if (stroke && stroke.idx.size) {
+    const idx = Int32Array.from(stroke.idx.keys()), old = Uint8Array.from(stroke.idx.values());
+    const now = new Uint8Array(idx.length); for (let k = 0; k < idx.length; k++) now[k] = lab[idx[k]];
+    undoStack.push({idx, old, now, box: stroke.box}); if (undoStack.length > 200) undoStack.shift();
+    if (counts) { for (let k = 0; k < idx.length; k++) { counts[old[k]]--; counts[now[k]]++; } renderLayers(); }
+    redoStack.length = 0; setDirty(true);
+  }
+  stroke = null; btns();
+}
+function replay(step, vals) { for (let k = 0; k < step.idx.length; k++) { if (counts) { counts[lab[step.idx[k]]]--; counts[vals[k]]++; } lab[step.idx[k]] = vals[k]; } renderLayers(); paintOverlay(...step.box); draw(); setDirty(true); }
+function undo() { const s = undoStack.pop(); if (!s) return; replay(s, s.old); redoStack.push(s); btns(); }
+function redo() { const s = redoStack.pop(); if (!s) return; replay(s, s.now); undoStack.push(s); btns(); }
+function btns() { $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length; }
+function setDirty(d) { dirty = d; $('save').classList.toggle('dirty', d); $('save').classList.remove('done'); $('save').textContent = d ? 'Lưu thay đổi' : 'Đã lưu'; }
+function setTool(t) { if (t !== 'pen' && pen && pen.a.length > 2) penApply(); else if (t !== 'pen') pen = null;
+  tool = t; setCursor();
+  const TN = {brush: 'Bút', erase: 'Tẩy', lasso: 'Lasso', rect: 'Khung', wand: 'Đũa thần', pen: 'Pen', fill: 'Đổ màu', pick: 'Hút mảnh', pan: 'Kéo khung nhìn'};
+  $('curTool').textContent = TN[t] || t;
+  document.querySelectorAll('#opts [data-for]').forEach(g => g.style.display = g.dataset.for.split(' ').includes(t) ? '' : 'none'); document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  if (t === 'erase' && mode !== 'sub') setMode('sub'); draw(); }
+function setSel(v) { const was = sel; sel = v; if (was !== v && ovData) { paintOverlay(); draw(); } renderLayers();
+  if (was !== v && window.parent !== window && legend[v]) window.parent.postMessage({aop: 'selected', t: TID, piece: legend[v].piece}, '*'); document.querySelectorAll('#pal button').forEach(b => b.classList.toggle('on', +b.dataset.v === v)); }
+function setSize(s) { s = Math.max(1, Math.min(150, Math.round(s))); $('size').value = s; $('sizen').value = s; draw(); }
+
+// --- input --------------------------------------------------------------------------------------------------------------
+let pan = null, space = false, last = null;
+// the hand while panning (Space held, the pan tool, or a drag in progress), else the tool's own cursor
+function setCursor() {
+  view.style.cursor = pan ? 'grabbing' : (space || tool === 'pan') ? 'grab'
+    : (tool === 'brush' || tool === 'erase') ? 'none' : 'crosshair';
+}
+view.addEventListener('contextmenu', e => e.preventDefault());
+view.addEventListener('pointerdown', e => {
+  view.setPointerCapture(e.pointerId);
+  const r = view.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top;
+  if (e.button === 1 || e.button === 2 || space || tool === 'pan') { pan = [cx - px, cy - py]; setCursor(); draw(); return; }
+  const p = toImg(cx, cy);
+  if (tool === 'pen') {
+    if (!pen) pen = {a: [], closed: false};
+    penSave();  // every click / drag on the path can be undone (Ctrl+Z) while it is not applied
+    const hit = pen.a.length ? penHit(p) : null;
+    // Alt (Option) + click, as Photoshop's convert point: on an anchor = curve off (corner) / on again; on a handle =
+    // that handle off (the curve on that side only); Alt + drag an anchor = pull new handles out of it
+    if (hit && e.altKey) {
+      const A = pen.a[hit.i];
+      if (hit.kind === 'hi') { A.hi = [0, 0]; status('Đã tắt cong phía trước điểm'); draw(); return; }
+      if (hit.kind === 'ho') { A.ho = [0, 0]; status('Đã tắt cong phía sau điểm'); draw(); return; }
+      if (A.hi[0] || A.hi[1] || A.ho[0] || A.ho[1]) { A.hi = [0, 0]; A.ho = [0, 0]; status('Điểm thành góc (tắt cong) · Alt+kéo để cong lại'); draw(); return; }
+      pen.drag = {kind: 'new', i: hit.i, alt: false}; status('Kéo để tạo cong cho điểm'); return;
+    }
+    if (pen.closed || e.ctrlKey || e.metaKey) {  // editing: drag an anchor / handle
+      if (hit) { pen.drag = {...hit, alt: e.altKey}; return; }
+      if (pen.closed && (e.ctrlKey || e.metaKey)) { pen.drag = {kind: 'all', from: p}; return; }
+      if (pen.closed) return;
+    }
+    if (hit && hit.kind === 'a' && hit.i === 0 && pen.a.length > 2) { pen.closed = true; status('Đã đóng đường: Enter để áp, kéo điểm để sửa'); draw(); return; }
+    pen.a.push({p, hi: [0, 0], ho: [0, 0]}); pen.drag = {kind: 'new', i: pen.a.length - 1, alt: e.altKey}; draw(); return;
+  }
+  if (tool === 'lasso' || tool === 'rect') { shape = {kind: tool, pts: [p, p]}; draw(); return; }
+  if (tool === 'wand') { wand(...p); return; }
+  if (tool === 'pick' || e.altKey) { const x = Math.floor(p[0]), y = Math.floor(p[1]);
+    if (x >= 0 && y >= 0 && x < W && y < H && lab[y * W + x] > 0) setSel(lab[y * W + x]); return; }
+  stroke = {idx: new Map(), box: [W, H, 0, 0]};
+  if (tool === 'fill') { fill(...p); endStroke(); draw(); return; }
+  if (e.shiftKey && lastPt && (tool === 'brush' || tool === 'erase')) { line(lastPt, p); last = p; draw(); return; }  // a straight line
+  stamp(...p); last = p; draw();
+});
+view.addEventListener('dblclick', () => { if (tool === 'pen' && pen && !pen.closed && pen.a.length > 2) { pen.a.pop(); pen.closed = true; draw(); } });
+view.addEventListener('pointermove', e => {
+  const r = view.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top;
+  mouse = {img: toImg(cx, cy)};
+  if (pan) { px = cx - pan[0]; py = cy - pan[1]; draw(); return; }
+  if (shape) { if (shape.kind === 'rect') shape.pts[1] = mouse.img; else shape.pts.push(mouse.img); draw(); return; }
+  if (pen && pen.drag) { const d = pen.drag, m = mouse.img;
+    if (d.kind === 'all') { const dv = sub2(m, d.from); pen.a.forEach(A => A.p = add2(A.p, dv)); d.from = m; }
+    else { const A = pen.a[d.i];
+      if (d.kind === 'a') A.p = m;
+      else if (d.kind === 'new' || d.kind === 'ho') { A.ho = snap45(sub2(m, A.p), e.shiftKey); if (!d.alt && !e.altKey) A.hi = [-A.ho[0], -A.ho[1]]; }
+      else if (d.kind === 'hi') { A.hi = snap45(sub2(m, A.p), e.shiftKey); if (!d.alt && !e.altKey) A.ho = [-A.hi[0], -A.hi[1]]; } }
+    draw(); return; }
+  if (stroke && last) { line(last, mouse.img); last = mouse.img; }
+  const x = Math.floor(mouse.img[0]), y = Math.floor(mouse.img[1]);
+  const v = x >= 0 && y >= 0 && x < W && y < H ? lab[y * W + x] : null;
+  $('info').textContent = `x ${x}  y ${y}  ·  ${v === null ? '—' : VI[legend[v].piece] || legend[v].piece}  ·  ${Math.round(zoom * 100)}%`;
+  draw();
+});
+const up = () => {
+  if (pan) { pan = null; setCursor(); }
+  if (shape) { const sh = shape; shape = null;
+    if (sh.kind === 'rect') { const [a, b] = sh.pts; if (Math.abs(b[0] - a[0]) * zoom > 3 && Math.abs(b[1] - a[1]) * zoom > 3)
+      fillPolygon([a, [b[0], a[1]], b, [a[0], b[1]]], 0); }
+    else if (sh.pts.length > 3) fillPolygon(sh.pts.filter((q, i) => i % 2 === 0), +$('smooth').value);
+    draw(); }
+  if (pen && pen.drag) pen.drag = null;
+  if (stroke) { endStroke(); lastPt = last; } last = null;
+};
+view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
+view.addEventListener('pointerleave', () => { mouse = null; draw(); });
+view.addEventListener('wheel', e => { e.preventDefault(); const r = view.getBoundingClientRect();
+  zoomAt(e.clientX - r.left, e.clientY - r.top, zoom * Math.pow(1.0015, -e.deltaY)); }, {passive: false});
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox' && e.target.type !== 'range') return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'z' && tool === 'pen' && (pen || penHist.length)) { e.preventDefault(); if (e.shiftKey ? penRedoStep() : penUndo()) return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); save(); return; }
+  if (e.key === ' ') { e.preventDefault(); if (!space) { space = true; setCursor(); draw(); } return; }
+  if (tool === 'pen' && pen) {
+    if (e.key === 'Enter') { e.preventDefault(); penApply(); return; }
+    if (e.key === 'Escape') { pen = null; penHist = []; penRedo = []; status('Đã huỷ đường pen'); draw(); return; }
+    if (e.key === 'Backspace' && !pen.closed) { e.preventDefault(); penSave(); pen.a.pop(); if (!pen.a.length) pen = null; draw(); return; }
+  }
+  if (k === 'b') setTool('brush'); else if (k === 'e') setTool('erase'); else if (k === 'g') setTool('fill');
+  else if (k === 'l') setTool('lasso'); else if (k === 'm') setTool('rect'); else if (k === 'w') setTool('wand');
+  else if (k === 'p') setTool('pen'); else if (k === 'x') setMode(mode === 'add' ? 'sub' : 'add');
+  else if (k === '+' || k === '=') { const r = view.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, zoom * 1.5); }
+  else if (k === '-') { const r = view.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, zoom / 1.5); }
+  else if (k === 'i') setTool('pick'); else if (k === '[') setSize(+$('size').value - (e.shiftKey ? 10 : 1));
+  else if (k === ']') setSize(+$('size').value + (e.shiftKey ? 10 : 1)); else if (k === '0') fit();
+  else if (k === '1') { const r = view.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 1); }
+  else if (k === 'h') setTool('pan');
+  else if (k === 'v') { showOverlay = !showOverlay; draw(); }
+  else if (k === 'o') { outlineOnly = !outlineOnly; $('outline').classList.toggle('on', outlineOnly); paintOverlay(); draw(); }
+  else if (/^[1-9]$/.test(e.key) && e.shiftKey) setSel(+e.key);
+});
+// the app's layer list picks the piece to edit without reloading this editor
+addEventListener('message', e => {
+  if (!e.data || e.data.aop !== 'select' || !legend.length) return;
+  const want = String(e.data.piece || '').replace(/^cuff[LR]\d*$/, 'cuff'), hit = legend.find(l => l.piece === want);
+  if (hit) { setSel(hit.value); if (tool !== 'brush' && tool !== 'fill' && tool !== 'lasso' && tool !== 'rect' && tool !== 'wand' && tool !== 'pen') setTool('brush'); }
+});
+addEventListener('keyup', e => { if (e.key === ' ') { space = false; setCursor(); draw(); } });
+addEventListener('blur', () => { space = false; setCursor(); });
+addEventListener('resize', draw);
+addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+document.querySelectorAll('#tools button').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+$('mAdd').onclick = () => setMode('add'); $('mSub').onclick = () => setMode('sub');
+$('zIn').onclick = () => { const r = view.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, zoom * 1.5); };
+$('zOut').onclick = () => { const r = view.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, zoom / 1.5); };
+$('zFit').onclick = fit;
+$('size').oninput = () => setSize($('size').value); $('sizen').onchange = () => setSize($('sizen').value);
+$('alpha').oninput = draw; $('pixelView').onchange = draw; $('undo').onclick = undo; $('redo').onclick = redo;
+$('outline').onclick = () => { outlineOnly = !outlineOnly; $('outline').classList.toggle('on', outlineOnly); paintOverlay(); draw(); };
+$('photo').onchange = async () => { const v = $('photo').value;
+  if (!photos[v]) { try { photos[v] = await loadImg(`/templates/${TID}/files/${v}`); } catch (e) { status('Mẫu này chưa có ảnh đó', 'err'); } }
+  delete photoPx[v];
+  draw(); };
+$('save').onclick = save;
+$('addLyr').onclick = () => { $('addMenu').hidden = !$('addMenu').hidden; };
+
+let toastT = null;
+function toast(msg, err) { const t = $('toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
+  clearTimeout(toastT); toastT = setTimeout(() => t.className = '', err ? 6000 : 3000); }
+async function save() {
+  const b = $('save');
+  if (b.classList.contains('busy')) return;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const cx = c.getContext('2d'), im = cx.createImageData(W, H);
+  for (let i = 0; i < W * H; i++) { const col = rgbOf(lab[i]); im.data[i * 4] = col[0]; im.data[i * 4 + 1] = col[1];
+    im.data[i * 4 + 2] = col[2]; im.data[i * 4 + 3] = 255; }
+  cx.putImageData(im, 0, 0);
+  b.className = 'busy'; b.textContent = 'Đang lưu…'; status('Đang dựng lại các mảnh và bóng… (~10 giây)');
+  try {
+    const r = await api('PUT', `/templates/${TID}/labels`, {image: c.toDataURL('image/png')});
+    const p = r.pieces || {};
+    const msg = `Đã lưu · ${(p.added || []).length} mảnh${(p.dropped || []).length ? ' · bỏ (quá nhỏ): ' + p.dropped.map(n => VI[n] || n).join(', ') : ''}`;
+    dirty = false; b.className = 'done'; b.textContent = '✓ Đã lưu'; status(msg, 'ok'); toast('✓ ' + msg);
+    setTimeout(() => { if (!dirty && b.classList.contains('done')) { b.className = ''; b.textContent = 'Đã lưu'; } }, 2500);
+    try { layerFiles = await api('GET', `/templates/${TID}/layers`); } catch (e) {} extra.clear(); renderLayers();
+    if (window.parent !== window) window.parent.postMessage({aop: 'saved', t: TID}, '*');  // the app's live preview
+  } catch (e) {
+    b.className = dirty ? 'dirty' : ''; b.textContent = 'Lưu thay đổi'; status('Lỗi: ' + e.message, 'err'); toast('Lưu không được: ' + e.message, true);
+  }
+}
+
+(async () => {
+  if (!TID) { status('Thiếu mã mẫu (?t=...)', 'err'); return; }
+  $('back').href = API + '/app';
+  try {
+    const [t, leg] = await Promise.all([api('GET', `/templates/${TID}`), api('GET', `/templates/${TID}/labels?legend=1`)]);
+    $('name').textContent = t.name || TID; legend = leg;
+    try { layerFiles = await api('GET', `/templates/${TID}/layers`); } catch (e) {}
+    const [ph, lm] = await Promise.all([loadImg(`/templates/${TID}/image`), loadImg(`/templates/${TID}/labels`)]);
+    photos.base = ph; W = lm.naturalWidth; H = lm.naturalHeight;  // the template's photo: shown until the chosen one loads
+    $('photo').onchange();  // after normalising, everything is done on the white garment
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const cx = c.getContext('2d');
+    cx.drawImage(lm, 0, 0); const d = cx.getImageData(0, 0, W, H).data;
+    const key = new Map(legend.map(l => [l.rgb.join(','), l.value]));
+    lab = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) lab[i] = key.get(`${d[i * 4]},${d[i * 4 + 1]},${d[i * 4 + 2]}`) || 0;
+    ov.width = W; ov.height = H; ovData = ovx.createImageData(W, H); paintOverlay();
+    const want = (Q.get('piece') || '').replace(/^cuff[LR]\d*$/, 'cuff'), hit = legend.find(l => l.piece === want);
+    countPieces(); setTool('brush'); setSel(hit ? hit.value : 1); renderLayers(); btns(); setDirty(false); fit(); status(`${W}×${H} px`);
+  } catch (e) { status('Lỗi: ' + e.message, 'err'); }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="58cm" height="70cm" viewBox="0 0 580 700">
+  <!-- front body block, size M (1 user unit = 1 mm): neckline, shoulders, armholes, side seams, hem -->
+  <path id="cut" d="M 40 60 L 200 10 Q 290 110 380 10 L 540 60 C 520 140 520 200 560 260 L 560 690 L 20 690 L 20 260 C 60 200 60 140 40 60 Z"
+        fill="none" stroke="#000"/>
+  <!-- notches: centre front at the hem and the neck, the armhole notches -->
+  <line class="notch" x1="290" y1="690" x2="290" y2="680" stroke="#d00"/>
+  <line class="notch" x1="290" y1="60" x2="290" y2="70" stroke="#d00"/>
+  <line class="notch" x1="45" y1="190" x2="55" y2="190" stroke="#d00"/>
+  <line class="notch" x1="535" y1="190" x2="525" y2="190" stroke="#d00"/>
+</svg>
