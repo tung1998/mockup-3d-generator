@@ -121,6 +121,11 @@
     <option value="1">nhẹ</option><option value="2">vừa</option><option value="4">mạnh</option></select></div>
   <div class="grp" data-for="wand">Độ lệch màu ±<input id="tol" type="number" min="2" max="120" value="30"></div>
   <div class="grp" data-for="pen"><span style="color:var(--dim)">bấm: điểm góc · bấm-kéo: điểm cong · Alt+bấm điểm: tắt/bật cong · Ctrl+kéo: sửa điểm · bấm điểm đầu: đóng · Enter: áp · Esc: huỷ</span></div>
+  <div class="grp" data-for="graph">Điểm <select id="gEps" title="Số điểm trên mỗi đường: chỗ cong nhiều tự có nhiều điểm hơn chỗ thẳng"><option value="0">ít</option>
+    <option value="1" selected>vừa</option><option value="2">nhiều</option><option value="3">rất nhiều</option></select>
+    <button id="gRebuild" title="Dựng lại lưới từ bản đồ mảnh hiện tại">Dựng lại lưới</button>
+    <button id="gSmoothAll" title="Mọi đường thành đường cong đi qua các điểm: hết răng cưa (một bước Ctrl+Z)">Làm mượt tất cả</button>
+    <span title="Viền ngoài (trắng) lấy ban đầu từ ảnh áo trắng, vẫn kéo được; đường giáp (vàng). Bấm đúp lên đường: thêm điểm; lên điểm: xoá. Kéo khung ở chỗ trống: chọn nhiều điểm (Shift: thêm), kéo một điểm đã chọn: dời cả nhóm, Delete: xoá, Esc: bỏ chọn. Giữa các điểm là đường cong mượt; Alt+bấm điểm: điểm góc / điểm cong. M: làm mượt đường dưới chuột. ◆ xanh: đầu đường giáp trượt dọc viền ngoài (Shift+kéo: kéo tự do). ● cam: điểm nối. Space hoặc chuột phải: cuộn ảnh." style="color:var(--dim);cursor:help">ⓘ</span></div>
   <div class="grp" data-for="brush erase lasso rect wand pen fill"><label title="Tô chỉ vào chỗ trống hoặc mảnh đang chọn; tẩy chỉ xoá mảnh đang chọn"><input id="protect" type="checkbox"> Không đè mảnh khác</label></div>
   <div class="grp" style="margin-left:auto;border-right:0">
     <button id="undo" title="Hoàn tác (Ctrl+Z)">↶</button><button id="redo" title="Làm lại (Ctrl+Shift+Z)">↷</button>
@@ -136,6 +141,7 @@
   <button data-tool="rect" title="Khung chữ nhật (M)" aria-label="Khung chữ nhật"><svg class="ic" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="1" stroke-dasharray="3 2.5"/></svg></button>
   <button data-tool="wand" title="Đũa thần: vùng cùng màu (W)" aria-label="Đũa thần"><svg class="ic" viewBox="0 0 24 24"><path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M17.8 6.2 19 5M12.2 6.2 11 5M3 21l9-9"/></svg></button>
   <button data-tool="pen" title="Pen Bézier (P)" aria-label="Pen"><svg class="ic" viewBox="0 0 24 24"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><path d="m2 2 7.6 7.6"/><circle cx="11" cy="11" r="2"/></svg></button>
+  <button data-tool="graph" title="Lưới viền (N): viền và đường giáp thành đường có điểm kéo được; mảnh chung viền dùng chung đường" aria-label="Lưới viền"><svg class="ic" viewBox="0 0 24 24"><path d="M3 18 9 6l6 9 6-11"/><path d="M9 6l3 14"/><circle cx="9" cy="6" r="1.8"/><circle cx="15" cy="15" r="1.8"/><circle cx="3" cy="18" r="1.5"/><circle cx="21" cy="4" r="1.5"/></svg></button>
   <hr>
   <button data-tool="fill" title="Đổ màu vùng mảnh liền (G)" aria-label="Đổ màu"><svg class="ic" viewBox="0 0 24 24"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11z"/><path d="M5 2l5 5M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4z"/></svg></button>
   <button data-tool="pick" title="Hút mảnh dưới con trỏ (I, hoặc giữ Alt)" aria-label="Hút mảnh"><svg class="ic" viewBox="0 0 24 24"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4z"/></svg></button>
@@ -156,7 +162,7 @@
   </div></div>
 </div>
 <div id="statusbar"><span id="info"></span><span id="status"></span>
-  <span id="help">Space: kéo · Lăn: phóng to · [ ]: cỡ bút · X: tô/tẩy · V: ẩn lớp màu · O: chỉ viền · Ctrl+Z / Ctrl+S</span></div>
+  <span id="help">Space: kéo · N: lưới viền · Lăn: phóng to · [ ]: cỡ bút · X: tô/tẩy · V: ẩn lớp màu · O: chỉ viền · Ctrl+Z / Ctrl+S</span></div>
 <script>
 const $ = id => document.getElementById(id);
 const API = location.pathname.replace(/\/pixels\/?$/, '');
@@ -185,6 +191,8 @@ const view = $('view'), ctx = view.getContext('2d');
 const ov = document.createElement('canvas'), ovx = ov.getContext('2d');
 let ovData = null;
 const undoStack = [], redoStack = [];
+let marks = [];  // the person's circles for the agent (marks.json, made in the detail page's chat): shown, not edited here
+async function loadMarks() { try { marks = await api('GET', `/templates/${TID}/marks`) || []; } catch (e) { marks = []; } draw(); }
 
 function rgbOf(v) { return legend[v] ? legend[v].rgb : [0, 0, 0]; }
 // --- overlay (the label map as colour, transparent where not garment) -------------------------------------------------
@@ -237,7 +245,7 @@ function drawNow() {
   ctx.lineWidth = 1.5 / zoom; const col = mode === 'add' && tool !== 'erase' ? '#22d3ee' : '#f87171';
   if (shape && shape.pts.length > 1) {  // lasso / rectangle being dragged
     ctx.strokeStyle = col; ctx.setLineDash([5 / zoom, 4 / zoom]); ctx.beginPath();
-    const pts = shape.kind === 'rect' ? [shape.pts[0], [shape.pts[1][0], shape.pts[0][1]], shape.pts[1], [shape.pts[0][0], shape.pts[1][1]]] : shape.pts;
+    const pts = shape.kind === 'rect' || shape.kind === 'mark' ? [shape.pts[0], [shape.pts[1][0], shape.pts[0][1]], shape.pts[1], [shape.pts[0][0], shape.pts[1][1]]] : shape.pts;
     pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
   }
   if (pen && pen.a.length) {
@@ -251,6 +259,12 @@ function drawNow() {
       const s = 7 / zoom; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#1d4ed8'; ctx.fillRect(A.p[0] - s / 2, A.p[1] - s / 2, s, s); ctx.strokeRect(A.p[0] - s / 2, A.p[1] - s / 2, s, s);
     }
   }
+  if (tool === 'graph') { if (gVer !== labVer || !G) buildGraph(); drawGraph(); }
+  marks.forEach((m, i) => { const [a, b, c, d] = m.box;
+    ctx.strokeStyle = m.done ? '#4ade80' : '#facc15'; ctx.lineWidth = 2 / zoom; ctx.setLineDash(m.done ? [] : [6 / zoom, 4 / zoom]);
+    ctx.strokeRect(a, b, c - a, d - b); ctx.setLineDash([]);
+    ctx.fillStyle = ctx.strokeStyle; ctx.font = `${13 / zoom}px sans-serif`;
+    ctx.fillText(`${i + 1}${m.done ? ' ✓' : ''}${m.note ? ' ' + m.note.slice(0, 30) : ''}`, a, b - 4 / zoom); });
   if (space || pan) { /* panning: the hand cursor, no brush outline */ }
   else if (mouse && (tool === 'brush' || tool === 'erase')) {  // the brush: exactly the pixels it will paint
     const s = +$('size').value, [cx, cy] = mouse.img;
@@ -433,18 +447,18 @@ function endStroke() {
     const now = new Uint8Array(idx.length); for (let k = 0; k < idx.length; k++) now[k] = lab[idx[k]];
     undoStack.push({idx, old, now, box: stroke.box}); if (undoStack.length > 200) undoStack.shift();
     if (counts) { for (let k = 0; k < idx.length; k++) { counts[old[k]]--; counts[now[k]]++; } renderLayers(); }
-    redoStack.length = 0; setDirty(true);
+    redoStack.length = 0; setDirty(true); labVer++;
   }
   stroke = null; btns();
 }
-function replay(step, vals) { for (let k = 0; k < step.idx.length; k++) { if (counts) { counts[lab[step.idx[k]]]--; counts[vals[k]]++; } lab[step.idx[k]] = vals[k]; } renderLayers(); paintOverlay(...step.box); draw(); setDirty(true); }
+function replay(step, vals) { labVer++; for (let k = 0; k < step.idx.length; k++) { if (counts) { counts[lab[step.idx[k]]]--; counts[vals[k]]++; } lab[step.idx[k]] = vals[k]; } renderLayers(); paintOverlay(...step.box); draw(); setDirty(true); }
 function undo() { const s = undoStack.pop(); if (!s) return; replay(s, s.old); redoStack.push(s); btns(); }
 function redo() { const s = redoStack.pop(); if (!s) return; replay(s, s.now); undoStack.push(s); btns(); }
 function btns() { $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length; }
 function setDirty(d) { dirty = d; $('save').classList.toggle('dirty', d); $('save').classList.remove('done'); $('save').textContent = d ? 'Lưu thay đổi' : 'Đã lưu'; }
 function setTool(t) { if (t !== 'pen' && pen && pen.a.length > 2) penApply(); else if (t !== 'pen') pen = null;
   tool = t; setCursor();
-  const TN = {brush: 'Bút', erase: 'Tẩy', lasso: 'Lasso', rect: 'Khung', wand: 'Đũa thần', pen: 'Pen', fill: 'Đổ màu', pick: 'Hút mảnh', pan: 'Kéo khung nhìn'};
+  const TN = {graph: 'Lưới viền', brush: 'Bút', erase: 'Tẩy', lasso: 'Lasso', rect: 'Khung', wand: 'Đũa thần', pen: 'Pen', fill: 'Đổ màu', pick: 'Hút mảnh', pan: 'Kéo khung nhìn'};
   $('curTool').textContent = TN[t] || t;
   document.querySelectorAll('#opts [data-for]').forEach(g => g.style.display = g.dataset.for.split(' ').includes(t) ? '' : 'none'); document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   if (t === 'erase' && mode !== 'sub') setMode('sub'); draw(); }
@@ -452,6 +466,264 @@ function setSel(v) { const was = sel; sel = v; if (was !== v && ovData) { paintO
   if (was !== v && window.parent !== window && legend[v]) window.parent.postMessage({aop: 'selected', t: TID, piece: legend[v].piece}, '*'); document.querySelectorAll('#pal button').forEach(b => b.classList.toggle('on', +b.dataset.v === v)); }
 function setSize(s) { s = Math.max(1, Math.min(150, Math.round(s))); $('size').value = s; $('sizen').value = s; draw(); }
 
+// --- graph ("Lưới viền"): every border as a polyline on the px corners; pieces sharing a border share its line ------------
+// nodes: corners where 3+ pieces (or not-garment) meet; chains: the border between two labels from node to node, `a`
+// on its left (positive cross) side, `b` on the right; raw = the border's actual corner path (what a move sweeps from)
+let G = null, gVer = -1, labVer = 0, gDrag = null, gHover = null, gSel = new Set(), gBox = null;  // gSel: 'p:chain:i' / 'n:node'
+function rdp(P, eps) {
+  if (P.length < 3) return P.slice();
+  const keep = new Uint8Array(P.length); keep[0] = keep[P.length - 1] = 1; const st = [[0, P.length - 1]];
+  while (st.length) { const [i, j] = st.pop(); const [ax, ay] = P[i], [bx, by] = P[j], dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1;
+    let m = -1, md = eps;
+    for (let k = i + 1; k < j; k++) { const d = Math.abs(dy * (P[k][0] - ax) - dx * (P[k][1] - ay)) / L; if (d > md) { md = d; m = k; } }
+    if (m > 0) { keep[m] = 1; st.push([i, m], [m, j]); } }
+  return P.filter((q, k) => keep[k]);
+}
+// points along a border: denser where it bends - a new point each time the direction (smoothed over the px staircase)
+// has turned TURN degrees or the path has run LMAX px, plus what RDP needs to stay within EPS px; none closer than LMIN
+const G_LEVELS = [{turn: 24, lmax: 120, eps: 2.5, lmin: 6}, {turn: 12, lmax: 60, eps: 1.2, lmin: 4},
+                  {turn: 7, lmax: 35, eps: 0.8, lmin: 3}, {turn: 4, lmax: 20, eps: 0.5, lmin: 2}];
+function chainPts(raw) {
+  // on the px path a slant is a staircase whose direction swings at every step: work on the path averaged over ±SM
+  // px (the staircase gone), compare the direction with the one at the last point (no summing of the swings), and
+  // put the points on that averaged path (each keeps its raw index, so an untouched span still keeps its exact px)
+  const L = G_LEVELS[+$('gEps').value] || G_LEVELS[1], n = raw.length, SM = 4, W = 6;
+  if (n < 3) return [];
+  const at = i => raw[Math.max(0, Math.min(n - 1, i))];
+  const sm = raw.map((q, i) => { if (i === 0 || i === n - 1) return q.slice(); const r = Math.min(SM, i, n - 1 - i);
+    let x = 0, y = 0; for (let k = -r; k <= r; k++) { x += raw[i + k][0]; y += raw[i + k][1]; } return [x / (2 * r + 1), y / (2 * r + 1)]; });
+  const keep = new Uint8Array(n); { const st = [[0, n - 1]];  // RDP on the averaged path, by index
+    while (st.length) { const [i, j] = st.pop(), [ax, ay] = sm[i], [bx, by] = sm[j], dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy) || 1;
+      let m = -1, md = L.eps; for (let k = i + 1; k < j; k++) { const d = Math.abs(dy * (sm[k][0] - ax) - dx * (sm[k][1] - ay)) / l; if (d > md) { md = d; m = k; } }
+      if (m > 0) { keep[m] = 1; st.push([i, m], [m, j]); } } }
+  const smAt = i => sm[Math.max(0, Math.min(n - 1, i))];
+  const dir = i => { const a = smAt(i - W), b = smAt(i + W); return Math.atan2(b[1] - a[1], b[0] - a[0]); };
+  let ref = dir(0), run = 0;
+  const pick = new Uint8Array(n);
+  for (let i = 1; i < n - 1; i++) {
+    let da = dir(i) - ref; da = Math.abs(Math.atan2(Math.sin(da), Math.cos(da))) * 180 / Math.PI;
+    run += Math.hypot(raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1]);
+    if (da >= L.turn || run >= L.lmax || keep[i]) { pick[i] = 1; ref = dir(i); run = 0; }
+  }
+  const out = []; let last = raw[0];
+  for (let i = 1; i < n - 1; i++) if (pick[i]) {
+    const q = sm[i]; if (Math.hypot(q[0] - last[0], q[1] - last[1]) < L.lmin) continue;
+    if (Math.hypot(q[0] - raw[n - 1][0], q[1] - raw[n - 1][1]) < L.lmin) break;
+    out.push([q[0], q[1], i]); last = q; }
+  return out;
+}
+function buildGraph() {
+  const CW = W + 1;
+  const L = (x, y) => (x < 0 || y < 0 || x >= W || y >= H) ? 0 : lab[y * W + x];
+  const hE = new Uint8Array(W * (H + 1)), vE = new Uint8Array(CW * H);  // (x,y)-(x+1,y) / (x,y)-(x,y+1)
+  for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) if (L(x, y - 1) !== L(x, y)) hE[y * W + x] = 1;
+  for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) if (L(x - 1, y) !== L(x, y)) vE[y * CW + x] = 1;
+  const inc = (x, y) => {  // the corner's border edges: [dir, edge array, index]; dir 0 right 1 left 2 down 3 up
+    const o = [];
+    if (x < W && hE[y * W + x]) o.push([0, hE, y * W + x]); if (x > 0 && hE[y * W + x - 1]) o.push([1, hE, y * W + x - 1]);
+    if (y < H && vE[y * CW + x]) o.push([2, vE, y * CW + x]); if (y > 0 && vE[(y - 1) * CW + x]) o.push([3, vE, (y - 1) * CW + x]);
+    return o; };
+  const node = new Int32Array(CW * (H + 1)).fill(-1), nodes = [], chains = [];
+  const isJ = (x, y) => { const d = inc(x, y).length; return d > 0 && d !== 2; };
+  for (let y = 0; y <= H; y++) for (let x = 0; x <= W; x++) {
+    // quick reject: a corner with one label round it has no edge
+    const a = L(x - 1, y - 1); if (a === L(x, y - 1) && a === L(x - 1, y) && a === L(x, y)) continue;
+    if (isJ(x, y)) { node[y * CW + x] = nodes.length; nodes.push([x, y]); } }
+  const step = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const sides = (dir, x, y) => dir === 0 ? [L(x, y), L(x, y - 1)] : dir === 1 ? [L(x - 1, y - 1), L(x - 1, y)]
+    : dir === 2 ? [L(x - 1, y), L(x, y)] : [L(x, y - 1), L(x - 1, y - 1)];
+  const walk = (x, y, first) => {
+    const raw = [[x, y]], [ab0, ab1] = sides(first[0], x, y); let e = first;
+    for (;;) { e[1][e[2]] = 0; x += step[e[0]][0]; y += step[e[0]][1]; raw.push([x, y]);
+      if (node[y * CW + x] >= 0) break;
+      const nx = inc(x, y); if (!nx.length) break; e = nx[0]; }
+    return {a: ab0, b: ab1, n0: node[raw[0][1] * CW + raw[0][0]], n1: node[y * CW + x], raw};
+  };
+  for (let n = 0; n < nodes.length; n++) { const [x, y] = nodes[n]; let e;
+    while ((e = inc(x, y)).length) chains.push(walk(x, y, e[0])); }
+  // closed borders with no junction (a piece inside another): start anywhere
+  for (let y = 0; y <= H; y++) for (let x = 0; x <= W; x++) { const e = inc(x, y);
+    if (e.length) { node[y * CW + x] = nodes.length; nodes.push([x, y]); chains.push(walk(x, y, e[0])); } }
+  for (const c of chains) { c.out = c.a === 0 || c.b === 0; c.pts = chainPts(c.raw); }
+  // the garment's outline starts from step 1 (the white garment) and the first split, and can be dragged too. A seam's end
+  // on it (two outline chains meet there) slides along it; Shift + drag moves it freely (the outline follows)
+  const nOut = nodes.map(() => []);
+  chains.forEach((c, ci) => { if (c.out) { nOut[c.n0].push(ci); if (c.n1 !== c.n0) nOut[c.n1].push(ci); } });
+  const mode = nodes.map((n, i) => !nOut[i].length ? 'free' : nOut[i].length === 2 && nOut[i].every(ci => chains[ci].n0 !== chains[ci].n1)
+    && chains.some(c => !c.out && (c.n0 === i || c.n1 === i)) ? 'slide' : 'free');
+  G = {nodes, chains, nOut, mode}; gVer = labVer; gSel = new Set();
+  status(`Lưới viền: ${chains.filter(c => !c.out).length} đường giáp, ${chains.filter(c => c.out).length} đoạn viền ngoài, ${nodes.length} điểm nối, ${chains.reduce((s, c) => s + c.pts.length, 0)} điểm kéo`);
+}
+const gPoly = c => [G.nodes[c.n0], ...c.pts, G.nodes[c.n1]];
+// the chain's new path. Points: [x, y, k (index in raw while unmoved), cut (the span after it was edited), corner].
+// Between two unmoved points (nothing deleted between) the old px path stays exact; any other span is a smooth curve
+// through the points (Hermite, tangents from the neighbours, scaled by the span lengths); at a corner point (Alt+click)
+// the tangent runs along the span, so two corners make a straight line. The chain's two ends act as corners
+const gEnds = c => { const r = c.raw, n = r.length, a = G.nodes[c.n0], b = G.nodes[c.n1];
+  return [[a[0], a[1], a[0] === r[0][0] && a[1] === r[0][1] ? 0 : undefined, c.cut0, true], ...c.pts,
+          [b[0], b[1], b[0] === r[n - 1][0] && b[1] === r[n - 1][1] ? n - 1 : undefined, false, true]]; };
+function gCurve(P, j, out) {  // the span P[j-1] -> P[j] sampled ~1 px apart (P[j-1] itself not pushed)
+  const p1 = P[j - 1], p2 = P[j], p0 = p1[4] || j < 2 ? p1 : P[j - 2], p3 = p2[4] || j + 1 >= P.length ? p2 : P[j + 1];
+  const d = (u, v) => Math.hypot(v[0] - u[0], v[1] - u[1]), d12 = d(p1, p2), d01 = d(p0, p1), d23 = d(p2, p3);
+  const m1 = [0, 1].map(i => d01 + d12 ? (p2[i] - p0[i]) * d12 / (d01 + d12) : 0);
+  const m2 = [0, 1].map(i => d12 + d23 ? (p3[i] - p1[i]) * d12 / (d12 + d23) : 0);
+  const n = Math.max(1, Math.ceil(d12));
+  for (let s = 1; s <= n; s++) { const t = s / n, t2 = t * t, t3 = t2 * t;
+    const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+    out.push([0, 1].map(i => h00 * p1[i] + h10 * m1[i] + h01 * p2[i] + h11 * m2[i])); }
+}
+function gPath(c) {
+  const r = c.raw, P = gEnds(c), path = [[P[0][0], P[0][1]]], at = [0];
+  for (let j = 1; j < P.length; j++) { const p = P[j - 1], q = P[j];
+    if (p[2] !== undefined && q[2] !== undefined && q[2] > p[2] && !p[3]) for (let k = p[2] + 1; k <= q[2]; k++) path.push(r[k].slice());
+    else gCurve(P, j, path);
+    at.push(path.length - 1); }
+  return {path, at};
+}
+// the line drawn for a chain: the smooth curve through its points (straight beside corners) - the px under it are its
+// raster, which on a slant is always a staircase; a speck with no points is drawn as its px path
+function gShape(c) {
+  if (!c.pts.length && c.n0 === c.n1) return c.raw;
+  const P = gEnds(c).map(q => [q[0], q[1], undefined, true, q[4]]), out = [[P[0][0], P[0][1]]];
+  for (let j = 1; j < P.length; j++) gCurve(P, j, out);
+  return out;
+}
+const gPt = (q, x, y) => [x, y, undefined, false, q && q[4]];  // a point moved: off its raw path, corner kept
+function gSmooth(c) {  // the whole chain a curve through its points: the px staircase goes
+  if (!c.pts.length && c.n0 === c.n1) return;  // a tiny closed border (a speck): the lone-px pass takes it
+  c.pts = c.pts.map(q => gPt(q, q[0], q[1])); c.cut0 = true; }
+function segDist(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1e-9;
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)), q = [a[0] + t * dx, a[1] + t * dy];
+  return [Math.hypot(p[0] - q[0], p[1] - q[1]), q, t]; }
+function gHit(p) {  // the node / point under the pointer
+  const r = 7 / zoom; let best = null, bd = r;
+  G.nodes.forEach((n, i) => { const d = Math.hypot(n[0] - p[0], n[1] - p[1]); if (d < bd) { bd = d; best = {kind: 'node', i}; } });
+  if (best) return best;
+  G.chains.forEach((c, ci) => c.pts.forEach((q, i) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < bd) { bd = d; best = {kind: 'pt', c: ci, i}; } }));
+  return best;
+}
+function gSegHit(p) {  // the chain segment under the pointer: {c, i (insert index into pts), q}
+  const r = 6 / zoom; let best = null, bd = r;
+  G.chains.forEach((c, ci) => { const {path: P, at} = gPath(c);
+    for (let k = 0; k < P.length - 1; k++) { const [d, q] = segDist(p, P[k], P[k + 1]); if (d < bd) {
+      bd = d; let j = 0; while (j + 1 < at.length && at[j + 1] <= k) j++;
+      // on an unchanged px path: the new point keeps its index there (the spans either side stay exact)
+      const v = P[k + (Math.hypot(q[0] - P[k][0], q[1] - P[k][1]) > Math.hypot(q[0] - P[k + 1][0], q[1] - P[k + 1][1]) ? 1 : 0)];
+      const E = gEnds(c), lo = E[j][2], hi = E[j + 1][2]; let kk;
+      if (lo !== undefined && hi !== undefined && !E[j][3]) for (let m = lo + 1; m < hi; m++) if (c.raw[m][0] === v[0] && c.raw[m][1] === v[1]) { kk = m; break; }
+      best = {c: ci, i: j, q: kk !== undefined ? [v[0], v[1], kk] : [q[0], q[1]]}; } } });
+  return best;
+}
+function gSide(P, x, y) {  // + : the chain's left (a) side
+  let bd = Infinity, s = 1;
+  for (let k = 0; k < P.length - 1; k++) { const [d, , t] = segDist([x, y], P[k], P[k + 1]);
+    if (d < bd - 1e-9) { bd = d; const dx = P[k + 1][0] - P[k][0], dy = P[k + 1][1] - P[k][1];
+      s = dx * (y - P[k][1]) - dy * (x - P[k][0]); } }
+  return s;
+}
+function gApply(c, newP, slide) {  // the px between the border's old path and its new line take the side's label
+  // a seam end slid along the outline: the area closes along the outline (old end -> new end), not a chord
+  let tail = [], mid = [];
+  if (slide && !c.out) { const seg = slide.k >= slide.k0 ? slide.path.slice(slide.k0, slide.k + 1) : slide.path.slice(slide.k, slide.k0 + 1).reverse();
+    if (c.n1 === slide.i) mid = seg; if (c.n0 === slide.i && c.n1 !== slide.i) tail = seg.slice().reverse(); }
+  const poly = c.raw.concat(mid, newP.slice().reverse(), tail);
+  const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]);
+  const bx = Math.max(0, Math.floor(Math.min(...xs)) - 1), by = Math.max(0, Math.floor(Math.min(...ys)) - 1);
+  const bw = Math.min(W, Math.ceil(Math.max(...xs)) + 1) - bx, bh = Math.min(H, Math.ceil(Math.max(...ys)) + 1) - by;
+  if (bw > 0 && bh > 0) {
+    const cv = document.createElement('canvas'); cv.width = bw; cv.height = bh; const g = cv.getContext('2d');
+    g.beginPath(); poly.forEach(([x, y], i) => i ? g.lineTo(x - bx, y - by) : g.moveTo(x - bx, y - by)); g.closePath();
+    g.fillStyle = '#000'; g.fill('evenodd');
+    const d = g.getImageData(0, 0, bw, bh).data;
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { if (d[(y * bw + x) * 4 + 3] < 128) continue;
+      const i = (by + y) * W + bx + x, cur = lab[i]; if (cur !== c.a && cur !== c.b) continue;  // a third piece stays
+      const v = gSide(newP, bx + x + .5, by + y + .5) > 0 ? c.a : c.b;
+      if (cur !== v) { if (!stroke.idx.has(i)) stroke.idx.set(i, cur); lab[i] = v; } }
+    const b = stroke.box; b[0] = Math.min(b[0], bx); b[1] = Math.min(b[1], by); b[2] = Math.max(b[2], bx + bw); b[3] = Math.max(b[3], by + bh);
+  }
+  c.raw = newP.map(q => [q[0], q[1]]);
+}
+function gSlidePath(i) {  // the outline through node i: the two outline chains joined, i at index k0
+  const [c1, c2] = G.nOut[i].map(ci => G.chains[ci]);
+  const p1 = c1.n1 === i ? c1.raw : c1.raw.slice().reverse(), p2 = c2.n0 === i ? c2.raw : c2.raw.slice().reverse();
+  return {c1, c2, path: p1.concat(p2.slice(1)), k0: p1.length - 1};
+}
+function gSlideTo(d, m) {  // node on the nearest outline corner (never past the next node)
+  const P = d.path; let k = d.k, bd = Infinity;
+  for (let j = 1; j < P.length - 1; j++) { const e = (P[j][0] - m[0]) ** 2 + (P[j][1] - m[1]) ** 2; if (e < bd) { bd = e; k = j; } }
+  d.k = k; G.nodes[d.i] = P[k].slice();
+}
+function gSlideCommit(d) {  // the two outline chains split at the node's new place (outline px unchanged)
+  const P = d.path, a = P.slice(0, d.k + 1), b = P.slice(d.k), i = d.i;
+  d.c1.raw = d.c1.n1 === i ? a : a.slice().reverse(); d.c2.raw = d.c2.n0 === i ? b : b.slice().reverse();
+  for (const c of [d.c1, d.c2]) { c.pts = chainPts(c.raw); c.cut0 = false; }  // its points again, on the exact path
+}
+function gCommit(chs, slide, all) {  // the moved chains into the map, as one undo step
+  stroke = {idx: new Map(), box: [W, H, 0, 0]};
+  for (const c of chs) { const {path, at} = gPath(c); gApply(c, path, slide);
+    c.pts = c.pts.map((q, j) => [q[0], q[1], at[j + 1], false, q[4]]); c.cut0 = false; }
+  const b = stroke.box;
+  if (all) { b[0] = 0; b[1] = 0; b[2] = W; b[3] = H; }  // "smooth all": lone px anywhere
+  if (b[2] > b[0]) {  // a lone px left by the line's rounding (all four neighbours another label) takes theirs
+    const lone = i => { const x = i % W, y = (i / W) | 0; if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) return;
+      const u = lab[i - W];
+      if (u !== lab[i] && u === lab[i + W] && u === lab[i - 1] && u === lab[i + 1]) { if (!stroke.idx.has(i)) stroke.idx.set(i, lab[i]); lab[i] = u; } };
+    if (all) for (let i = 0; i < W * H; i++) lone(i);
+    else {  // only next to px this drag changed (lone px elsewhere stay as they were)
+      const near = new Set(); for (const i of stroke.idx.keys()) for (const o of [0, -1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1]) near.add(i + o);
+      for (const i of near) lone(i); }
+    paintOverlay(...b); }
+  endStroke(); gVer = labVer; draw();
+}
+function drawGraph() {
+  if (!G) return;
+  if (gBox) { const [a, b] = [gBox.a, gBox.b]; ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 1 / zoom; ctx.setLineDash([4 / zoom, 3 / zoom]);
+    ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); ctx.setLineDash([]); }
+  const pts = zoom >= 0.8;
+  for (const c of G.chains) { const P = gShape(c), out = c.out;  // the border as a line, not its px staircase
+    ctx.strokeStyle = out ? 'rgba(255,255,255,.9)' : 'rgba(250,204,21,.95)'; ctx.lineWidth = 1.5 / zoom;
+    ctx.beginPath(); P.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); }
+  if (!pts) return;
+  const s = 5 / zoom; ctx.lineWidth = 1 / zoom;
+  G.chains.forEach((c, ci) => c.pts.forEach(([x, y], i) => { const h = gHover && gHover.kind === 'pt' && gHover.c === ci && gHover.i === i;
+    ctx.fillStyle = h ? '#22d3ee' : gSel.has(`p:${ci}:${i}`) ? '#f43f5e' : '#fff'; ctx.strokeStyle = '#111'; ctx.fillRect(x - s / 2, y - s / 2, s, s); ctx.strokeRect(x - s / 2, y - s / 2, s, s); }));
+  G.nodes.forEach(([x, y], i) => { const h = gHover && gHover.kind === 'node' && gHover.i === i;
+    ctx.fillStyle = h ? '#22d3ee' : gSel.has(`n:${i}`) ? '#f43f5e' : G.mode[i] === 'slide' ? '#a3e635' : '#fb923c'; ctx.strokeStyle = '#111'; ctx.beginPath();
+    if (G.mode[i] === 'slide') { const r = 5 / zoom; ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); }
+    else ctx.arc(x, y, 4 / zoom, 0, 7);
+    ctx.fill(); ctx.stroke(); });
+}
+const gChainsOf = h => h.kind === 'node' ? G.chains.filter(c => c.n0 === h.i || c.n1 === h.i) : [G.chains[h.c]];
+// selecting several points: a box on empty space (Shift = add), Shift+click one; drag one of them = all move; Delete
+const gKey = h => h.kind === 'pt' ? `p:${h.c}:${h.i}` : G.mode[h.i] === 'slide' ? null : `n:${h.i}`;  // slide ends stay single
+function gSelectBox(a, b, add) {
+  if (!add) gSel = new Set();
+  const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+  if (x1 - x0 < 2 / zoom && y1 - y0 < 2 / zoom) { draw(); return; }  // a click on empty space: selection cleared
+  const inBox = q => q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1;
+  G.chains.forEach((c, ci) => c.pts.forEach((q, i) => { if (inBox(q)) gSel.add(`p:${ci}:${i}`); }));
+  G.nodes.forEach((q, i) => { if (G.mode[i] !== 'slide' && inBox(q)) gSel.add(`n:${i}`); });
+  status(gSel.size ? `Đã chọn ${gSel.size} điểm · kéo một điểm để dời cả nhóm · Delete: xoá · Esc: bỏ chọn` : 'Không có điểm nào trong khung');
+  draw();
+}
+function gGroup(p) {  // the drag of every selected point / node, from where it is now
+  const orig = new Map(), chs = new Set();
+  for (const k of gSel) { const t = k.split(':');
+    if (t[0] === 'n') { orig.set(k, G.nodes[+t[1]].slice()); G.chains.forEach(c => { if (c.n0 === +t[1] || c.n1 === +t[1]) chs.add(c); }); }
+    else { const c = G.chains[+t[1]]; orig.set(k, c.pts[+t[2]].slice(0, 2)); chs.add(c); } }
+  return {group: true, p, orig, chs: [...chs]};
+}
+function gDeleteSel() {  // the selected points out (nodes stay: they are where pieces meet); each span over one becomes a curve
+  const by = new Map();
+  for (const k of gSel) { const t = k.split(':'); if (t[0] !== 'p') continue;
+    if (!by.has(+t[1])) by.set(+t[1], []); by.get(+t[1]).push(+t[2]); }
+  if (!by.size) { status('Chỉ xoá được điểm trên đường (điểm nối giữ nguyên)'); return; }
+  let n = 0; const chs = [];
+  for (const [ci, idx] of by) { const c = G.chains[ci]; idx.sort((a, b) => b - a);
+    for (const i of idx) { c.pts.splice(i, 1); n++; if (i && c.pts[i - 1]) c.pts[i - 1][3] = true; else if (!i) c.cut0 = true; }
+    chs.push(c); }
+  gSel = new Set(); gHover = null; gCommit(chs); status(`Đã xoá ${n} điểm (Ctrl+Z để hoàn tác)`);
+}
 // --- input --------------------------------------------------------------------------------------------------------------
 let pan = null, space = false, last = null;
 // the hand while panning (Space held, the pan tool, or a drag in progress), else the tool's own cursor
@@ -486,6 +758,19 @@ view.addEventListener('pointerdown', e => {
     if (hit && hit.kind === 'a' && hit.i === 0 && pen.a.length > 2) { pen.closed = true; status('Đã đóng đường: Enter để áp, kéo điểm để sửa'); draw(); return; }
     pen.a.push({p, hi: [0, 0], ho: [0, 0]}); pen.drag = {kind: 'new', i: pen.a.length - 1, alt: e.altKey}; draw(); return;
   }
+  if (tool === 'graph') {
+    if (!G || gVer !== labVer) buildGraph();
+    const h = gHit(p);
+    if (h && (e.ctrlKey || e.metaKey) && h.kind === 'pt') { const c = G.chains[h.c]; c.pts.splice(h.i, 1); if (h.i) c.pts[h.i - 1][3] = true; else c.cut0 = true; gHover = null; gCommit([c]); status('Đã xoá điểm'); return; }
+    if (h && e.altKey && h.kind === 'pt') { const c = G.chains[h.c], q = c.pts[h.i], on = !q[4];
+      c.pts[h.i] = gPt(q, q[0], q[1]); c.pts[h.i][4] = on; gCommit([c]); status(on ? 'Điểm góc: hai bên thành đoạn thẳng' : 'Điểm cong: đường đi mượt qua điểm'); return; }
+    const key = h && gKey(h);
+    if (h && e.shiftKey && key) { gSel.has(key) ? gSel.delete(key) : gSel.add(key); draw(); return; }  // Shift+click: add / remove
+    if (h && key && gSel.has(key) && gSel.size > 1) gDrag = gGroup(p);  // drag the whole selection
+    else if (h) { gSel = new Set(); gDrag = {...h, chs: gChainsOf(h)}; if (h.kind === 'node' && G.mode[h.i] === 'slide' && !e.shiftKey) Object.assign(gDrag, gSlidePath(h.i), {slide: true, k: gSlidePath(h.i).k0}); }
+    else gBox = {a: p, b: p, add: e.shiftKey};  // empty: a box to select points (Space / right button: move the view)
+    setCursor(); draw(); return;
+  }
   if (tool === 'lasso' || tool === 'rect') { shape = {kind: tool, pts: [p, p]}; draw(); return; }
   if (tool === 'wand') { wand(...p); return; }
   if (tool === 'pick' || e.altKey) { const x = Math.floor(p[0]), y = Math.floor(p[1]);
@@ -495,12 +780,31 @@ view.addEventListener('pointerdown', e => {
   if (e.shiftKey && lastPt && (tool === 'brush' || tool === 'erase')) { line(lastPt, p); last = p; draw(); return; }  // a straight line
   stamp(...p); last = p; draw();
 });
-view.addEventListener('dblclick', () => { if (tool === 'pen' && pen && !pen.closed && pen.a.length > 2) { pen.a.pop(); pen.closed = true; draw(); } });
+view.addEventListener('dblclick', e => {
+  if (tool === 'graph' && G) { const r = view.getBoundingClientRect(), p = toImg(e.clientX - r.left, e.clientY - r.top);
+    const h = gHit(p);
+    if (h && h.kind === 'pt') {  // double-click a point: delete it (the span over it becomes a curve)
+      const c = G.chains[h.c]; c.pts.splice(h.i, 1); if (h.i) c.pts[h.i - 1][3] = true; else c.cut0 = true;
+      gHover = null; gCommit([c]); status('Đã xoá điểm'); return; }
+    const s0 = gSegHit(p);
+    if (s0) { G.chains[s0.c].pts.splice(s0.i, 0, s0.q.slice()); gHover = {kind: 'pt', c: s0.c, i: s0.i}; status('Đã thêm điểm: kéo để sửa viền'); draw(); }
+    return; }
+  if (tool === 'pen' && pen && !pen.closed && pen.a.length > 2) { pen.a.pop(); pen.closed = true; draw(); } });
 view.addEventListener('pointermove', e => {
   const r = view.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top;
   mouse = {img: toImg(cx, cy)};
   if (pan) { px = cx - pan[0]; py = cy - pan[1]; draw(); return; }
-  if (shape) { if (shape.kind === 'rect') shape.pts[1] = mouse.img; else shape.pts.push(mouse.img); draw(); return; }
+  if (gBox) { gBox.b = mouse.img; draw(); return; }
+  if (gDrag && gDrag.group) { const m = mouse.img, dx = m[0] - gDrag.p[0], dy = m[1] - gDrag.p[1]; gDrag.moved = true;
+    for (const [k, o] of gDrag.orig) { const t = k.split(':');
+      if (t[0] === 'n') G.nodes[+t[1]] = [o[0] + dx, o[1] + dy];
+      else { const P = G.chains[+t[1]].pts; P[+t[2]] = gPt(P[+t[2]], o[0] + dx, o[1] + dy); } }
+    draw(); return; }
+  if (gDrag) { const m = mouse.img; gDrag.moved = true;
+    if (gDrag.slide) gSlideTo(gDrag, m); else if (gDrag.kind === 'node') G.nodes[gDrag.i] = [m[0], m[1]]; else { const P = G.chains[gDrag.c].pts; P[gDrag.i] = gPt(P[gDrag.i], m[0], m[1]); }
+    draw(); return; }
+  if (tool === 'graph' && G) { const h = gHit(mouse.img); if (JSON.stringify(h) !== JSON.stringify(gHover)) { gHover = h; view.style.cursor = h ? 'move' : 'crosshair'; } }
+  if (shape) { if (shape.kind === 'rect' || shape.kind === 'mark') shape.pts[1] = mouse.img; else shape.pts.push(mouse.img); draw(); return; }
   if (pen && pen.drag) { const d = pen.drag, m = mouse.img;
     if (d.kind === 'all') { const dv = sub2(m, d.from); pen.a.forEach(A => A.p = add2(A.p, dv)); d.from = m; }
     else { const A = pen.a[d.i];
@@ -516,6 +820,8 @@ view.addEventListener('pointermove', e => {
 });
 const up = () => {
   if (pan) { pan = null; setCursor(); }
+  if (gBox) { const {a, b, add} = gBox; gBox = null; gSelectBox(a, b, add); }
+  if (gDrag) { const d = gDrag; gDrag = null; if (d.moved) { if (d.slide) gSlideCommit(d); gCommit(d.chs, d.slide ? d : null); } }  // a click alone changes nothing
   if (shape) { const sh = shape; shape = null;
     if (sh.kind === 'rect') { const [a, b] = sh.pts; if (Math.abs(b[0] - a[0]) * zoom > 3 && Math.abs(b[1] - a[1]) * zoom > 3)
       fillPolygon([a, [b[0], a[1]], b, [a[0], b[1]]], 0); }
@@ -536,6 +842,13 @@ addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
   if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); save(); return; }
   if (e.key === ' ') { e.preventDefault(); if (!space) { space = true; setCursor(); draw(); } return; }
+  if (tool === 'graph' && G && gSel.size && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); gDeleteSel(); return; }
+  if (tool === 'graph' && G && gSel.size && e.key === 'Escape') { gSel = new Set(); status('Đã bỏ chọn'); draw(); return; }
+  if (tool === 'graph' && G && k === 'm' && !e.ctrlKey && !e.metaKey) {  // smooth the line under the pointer
+    const s0 = gHover && gHover.kind === 'pt' ? {c: gHover.c} : mouse && gSegHit(mouse.img);
+    if (s0) { const c = G.chains[s0.c]; gSmooth(c); gCommit([c]); status('Đã làm mượt đường (Ctrl+Z để hoàn tác)'); }
+    else status('Đưa chuột lên một đường rồi bấm M để làm mượt');
+    e.preventDefault(); return; }
   if (tool === 'pen' && pen) {
     if (e.key === 'Enter') { e.preventDefault(); penApply(); return; }
     if (e.key === 'Escape') { pen = null; penHist = []; penRedo = []; status('Đã huỷ đường pen'); draw(); return; }
@@ -543,7 +856,7 @@ addEventListener('keydown', e => {
   }
   if (k === 'b') setTool('brush'); else if (k === 'e') setTool('erase'); else if (k === 'g') setTool('fill');
   else if (k === 'l') setTool('lasso'); else if (k === 'm') setTool('rect'); else if (k === 'w') setTool('wand');
-  else if (k === 'p') setTool('pen'); else if (k === 'x') setMode(mode === 'add' ? 'sub' : 'add');
+  else if (k === 'p') setTool('pen'); else if (k === 'n') setTool('graph'); else if (k === 'x') setMode(mode === 'add' ? 'sub' : 'add');
   else if (k === '+' || k === '=') { const r = view.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, zoom * 1.5); }
   else if (k === '-') { const r = view.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, zoom / 1.5); }
   else if (k === 'i') setTool('pick'); else if (k === '[') setSize(+$('size').value - (e.shiftKey ? 10 : 1));
@@ -558,7 +871,7 @@ addEventListener('keydown', e => {
 addEventListener('message', e => {
   if (!e.data || e.data.aop !== 'select' || !legend.length) return;
   const want = String(e.data.piece || '').replace(/^cuff[LR]\d*$/, 'cuff'), hit = legend.find(l => l.piece === want);
-  if (hit) { setSel(hit.value); if (tool !== 'brush' && tool !== 'fill' && tool !== 'lasso' && tool !== 'rect' && tool !== 'wand' && tool !== 'pen') setTool('brush'); }
+  if (hit) { setSel(hit.value); if (!['brush', 'fill', 'lasso', 'rect', 'wand', 'pen', 'graph'].includes(tool)) setTool('brush'); }
 });
 addEventListener('keyup', e => { if (e.key === ' ') { space = false; setCursor(); draw(); } });
 addEventListener('blur', () => { space = false; setCursor(); });
@@ -577,6 +890,9 @@ $('photo').onchange = async () => { const v = $('photo').value;
   delete photoPx[v];
   draw(); };
 $('save').onclick = save;
+$('gEps').onchange = () => { buildGraph(); draw(); };
+$('gSmoothAll').onclick = () => { if (!G || gVer !== labVer) buildGraph();
+  G.chains.forEach(gSmooth); gCommit(G.chains, null, true); status('Đã làm mượt mọi đường (Ctrl+Z để hoàn tác)'); }; $('gRebuild').onclick = () => { buildGraph(); draw(); };
 $('addLyr').onclick = () => { $('addMenu').hidden = !$('addMenu').hidden; };
 
 let toastT = null;
@@ -622,6 +938,7 @@ async function save() {
     ov.width = W; ov.height = H; ovData = ovx.createImageData(W, H); paintOverlay();
     const want = (Q.get('piece') || '').replace(/^cuff[LR]\d*$/, 'cuff'), hit = legend.find(l => l.piece === want);
     countPieces(); setTool('brush'); setSel(hit ? hit.value : 1); renderLayers(); btns(); setDirty(false); fit(); status(`${W}×${H} px`);
+    loadMarks(); setInterval(() => { if (!document.hidden && marks.some(m => !m.done)) loadMarks(); }, 15000);  // the agent's replies
   } catch (e) { status('Lỗi: ' + e.message, 'err'); }
 })();
 </script>

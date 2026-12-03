@@ -10,6 +10,7 @@
   latest published version unless it asks for `version: "draft"` (or a number)."""
 import base64
 import binascii
+import hashlib
 import io
 import ipaddress
 import json
@@ -70,6 +71,11 @@ def _texture(shadow: np.ndarray, rgb: np.ndarray, garment: np.ndarray, sigma: fl
     return np.where(inside > 0, np.clip(shadow * detail, 0, 1), shadow).astype(np.float32), k
 
 
+def checks_mod():
+    from fullprint import checks
+    return checks
+
+
 class AopError(Exception):
     def __init__(self, message: str, status: int = 422):
         super().__init__(message)
@@ -99,6 +105,7 @@ class Service:
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="aop")
         self._jobs: OrderedDict[str, dict] = OrderedDict()
+        self._apply_connections()
 
     # --- sources ------------------------------------------------------------------------------------------------------------
     def read_bytes(self, src: str, base: Path | None = None) -> bytes:
@@ -707,6 +714,8 @@ class Service:
         out = self.root / "jobs" / job_id
         out.mkdir(parents=True, exist_ok=True)
         dpi = float(req.get("dpi", 150))
+        if design.get("mode") == "printFile":  # the template's own pieces, cut from the design: not from the photo
+            return {**self._print_template_files(prep, design, out), "version": str(self.render_version(req))}
         try:
             files = draw.print_files(prep, design, self._design_reader, req.get("size"), dpi)
         except draw.DesignError as exc:
@@ -722,6 +731,24 @@ class Service:
             listed.append(item)
         return {"files": listed, "version": str(self.render_version(req))}
 
+    def _print_template_files(self, prep: draw.Prepared, design: dict, out: Path) -> dict:
+        """printFile: the whole design (canvas.png, what a printer of this template takes) and each piece the photo
+        has, cut from it by the template's cut line at the design's own resolution (printfile.piece_files)."""
+        t = prep.template
+        pieces = [layer.piece for layer in t.printable()]
+        kind = design.get("kind") or t.printKind or printfile.guess_kind(pieces)
+        spec = self.print_template(kind)
+        img = Image.open(io.BytesIO(self.read_bytes(str(design.get("image") or "")))).convert("RGBA")
+        img.save(out / "canvas.png")
+        listed = [{"piece": None, "name": "canvas.png", "width": img.width, "height": img.height,
+                   "shape": f"the whole {kind} print template canvas"}]
+        for piece, tile, box in printfile.piece_files(spec, img, pieces):
+            name = f"{piece}.png"
+            tile.save(out / name)
+            listed.append({"piece": piece, "name": name, "width": tile.width, "height": tile.height,
+                           "shape": f"print template {kind}: the piece's cut line", "canvas_box": box})
+        return {"files": listed}
+
     def _request(self, req: dict) -> tuple[draw.Prepared, dict]:
         if not isinstance(req, dict):
             raise AopError("the body must be a JSON object")
@@ -732,7 +759,7 @@ class Service:
             raise AopError("design: {mode: pattern | artwork | perPiece | printFile | checker, ...}")
         prep = self.prepared(str(req["templateId"]), req.get("version"))
         if design.get("mode") == "printFile" and not design.get("crops"):  # the server's own fit (else the boxes given)
-            design = {**design, **self._print_crops(prep.template, design.get("kind"))}
+            design = {**design, **self._print_crops(prep.template, design.get("kind"), prep)}
         return prep, design
 
     # --- print templates (print-templates/<kind>: a printer's flat layout, one design image for all the pieces) -------
@@ -748,6 +775,8 @@ class Service:
 
     def print_template_file(self, kind: str, name: str) -> Path:
         spec = self.print_template(kind)
+        if name == printfile.NUMBERED:  # made from the spec on first use
+            return printfile.numbered_design(self.root / "print-templates" / kind, spec)
         if name not in spec.get("files", []):
             raise AopError("file not found", 404)
         return self.root / "print-templates" / kind / name
@@ -756,9 +785,14 @@ class Service:
         return printfile.list_designs(self.root, kind)
 
     def add_print_design(self, body: dict) -> dict:
-        """{kind, name?, image: a data / http URL of the whole canvas}: a design into the library."""
+        """{kind, name?, image: a data / http URL of the whole canvas}: a design into the library. Or {kind, name?,
+        pieces: {slot: image | null}, place?: {slot: {x, y, s, r}}, replaces?: id}: one image per piece
+        (printfile.design_slots), each laid in its box (printfile.place_image), composed on the canvas; with `replaces` the pieces not sent are kept from that design (null drops one), which then goes (the
+        new design has a new id, so nothing renders a stale copy)."""
         kind = str(body.get("kind") or "")
         spec = self.print_template(kind)
+        if isinstance(body.get("pieces"), dict):
+            return self._compose_print_design(kind, spec, body)
         if not body.get("image"):
             raise AopError("image is required")
         img = self.read_image(str(body["image"]))
@@ -766,6 +800,49 @@ class Service:
         if abs(img.width / img.height / (W / H) - 1) > 0.03:
             raise AopError(f"the design must have the template's shape ({W}x{H}); it is {img.width}x{img.height}")
         return printfile.save_design(self.root, kind, str(body.get("name") or "")[:80], img)
+
+    def _compose_print_design(self, kind: str, spec: dict, body: dict) -> dict:
+        slots = printfile.design_slots(spec)
+        old = str(body.get("replaces") or "")
+        images, place = {}, {}
+        if old:
+            meta = next((m for m in printfile.list_designs(self.root) if m["id"] == old), None)
+            if meta is None:
+                raise AopError("the design to replace is not found", 404)
+            place.update(meta.get("place") or {})
+            for slot in meta.get("pieces") or []:
+                f = printfile.design_piece_file(self.root, old, slot)
+                if f and slot in slots:
+                    images[slot] = Image.open(f).convert("RGB")
+        for slot, src in body["pieces"].items():
+            if slot not in slots:
+                raise AopError(f"no piece {slot!r} on the template {kind!r} (it has: {', '.join(slots)})")
+            if src:
+                images[slot] = self.read_image(str(src)).convert("RGB")
+            else:
+                images.pop(slot, None)
+        if not images:
+            raise AopError("give an image for at least one piece")
+        for slot, p in (body.get("place") or {}).items():
+            if slot in slots and isinstance(p, dict):
+                x, y, s, r = printfile._place(p)
+                place[slot] = {"x": x, "y": y, "s": s, "r": r}
+        name = str(body.get("name") or "")[:80]
+        meta = printfile.save_design(self.root, kind, name, printfile.compose_design(spec, images, place),
+                                     pieces=images, place=place)
+        if old:
+            printfile.delete_design(self.root, old)
+        return meta
+
+    def print_design_slots(self, kind: str) -> dict:
+        spec = self.print_template(kind)
+        return {"kind": kind, "canvas": spec["canvas"], "slots": printfile.design_slots(spec)}
+
+    def print_design_piece(self, design_id: str, slot: str) -> Path:
+        f = printfile.design_piece_file(self.root, design_id, slot)
+        if not f:
+            raise AopError("not found", 404)
+        return f
 
     def delete_print_design(self, design_id: str) -> dict:
         if not printfile.delete_design(self.root, design_id):
@@ -778,7 +855,44 @@ class Service:
             raise AopError("design not found", 404)
         return f
 
-    def _print_crops(self, t, kind: str | None = None) -> dict:
+    @staticmethod
+    def _piece_masks(prep: draw.Prepared) -> dict:
+        """{piece: (H, W) bool} every piece's mask in the photo."""
+        h, w = prep.photo.shape[:2]
+        full = {}
+        for lm in prep.maps:
+            x0, y0, x1, y1 = lm.box
+            a = np.zeros((h, w), bool)
+            a[y0:y1, x0:x1] = lm.alpha > 0.5
+            full[lm.piece] = full.get(lm.piece, np.zeros((h, w), bool)) | a
+        return full
+
+    @staticmethod
+    def _band_masks(prep: draw.Prepared, piece: str):
+        """(mask, rest of the garment) photo-sized bool maps for a band piece's fit (printfile.band_grid): a cuff's
+        rest is the sleeves (its seam), a collar's / hem's every other piece."""
+        h, w = prep.photo.shape[:2]
+        full = {}
+        for lm in prep.maps:
+            x0, y0, x1, y1 = lm.box
+            a = np.zeros((h, w), bool)
+            a[y0:y1, x0:x1] = lm.alpha > 0.5
+            full[lm.piece] = full.get(lm.piece, np.zeros((h, w), bool)) | a
+        if piece not in full:
+            return None
+        from fullprint.pixels import bridge_mask
+        anyp = np.zeros((h, w), bool)
+        for a in full.values():
+            anyp |= a
+        mine = bridge_mask(full[piece], ~anyp)  # a band cut across by a necklace is one band
+        base = printfile._base(piece)
+        rest = np.zeros((h, w), bool)
+        for p, a in full.items():
+            if p != piece and (base != "cuff" or printfile._base(p) in ("L", "R")):
+                rest |= a
+        return mine, rest & ~mine
+
+    def _print_crops(self, t, kind: str | None = None, prep: draw.Prepared | None = None) -> dict:
         """{kind, crops: {piece: [x, y, w, h]}, maps: {piece: (g, g, 2)}} as fractions of the canvas: each piece's box
         of the template and, for the body and sleeves, the fit of the template's seam outline onto the piece
         (printfile.fit_map, remembered by the piece's flat mesh)."""
@@ -788,6 +902,15 @@ class Service:
         W, H = spec["canvas"]
         crops = printfile.crops(spec, pieces)
         maps = {}
+        _labs = []
+
+        def labs():  # the panel map, read once when a sleeve's fit is not remembered yet
+            if not _labs:
+                try:
+                    _labs.append(self.geo_labels(t.id) if t.id else None)
+                except Exception:  # noqa: BLE001 - the fit falls back to the outline alone
+                    _labs.append(None)
+            return _labs[0]
         for layer in t.layers:
             if layer.piece not in crops or layer.mesh is None:
                 continue
@@ -795,19 +918,41 @@ class Service:
             x, y, w, h = crops[layer.piece]
             if g is not None and g.kind == kind:  # fitted in step 3 (by hand or an agent)
                 st = draw._memo("grid", [g.model_dump_json(), json.dumps(layer.mesh.model_dump(mode="json"))],
-                                lambda layer=layer, g=g: printfile.grid_map(np.asarray(g.points), g.cols, g.rows,
-                                                                            layer.mesh))
+                                lambda layer=layer, g=g: printfile.grid_map(np.asarray(g.points), g.cols, g.rows, layer.mesh,
+                                                                            grid=max(48, 3 * max(g.cols, g.rows))))
                 maps[layer.piece] = (st * (w, h) + (x, y)) / (W, H)
+                continue
+            if prep is not None and printfile._base(layer.piece) in printfile.BAND_PIECES:  # laid along its strip
+                band = self._band_masks(prep, layer.piece)
+                if band is None:
+                    continue
+                cols, rows = printfile.BAND_GRID
+                key = hashlib.md5(band[0].tobytes() + band[1].tobytes()).hexdigest()
+                vs = printfile.visible_span(layer.piece, layer, t.layers)
+                st = draw._memo("band", [kind, layer.piece, key, json.dumps(layer.mesh.model_dump(mode="json")), vs],
+                                lambda layer=layer, band=band, vs=vs: self._band_map(layer, band, cols, rows, vs))
+                if st is not False:
+                    maps[layer.piece] = (st * (w, h) + (x, y)) / (W, H)
                 continue
             if layer.piece not in printfile.FIT_PIECES:
                 continue
+            bend = self._bend_points(t, kind, spec, layer.piece)
             m = draw._memo("fit", [kind, layer.piece, json.dumps(getattr(layer.mesh, "rest", None)), json.dumps(crops[layer.piece]),
-                                   json.dumps(spec["pieces"], sort_keys=True)],
-                           lambda layer=layer: printfile.fit_maps(spec, [layer], crops).get(layer.piece, False))
+                                   json.dumps(spec["pieces"], sort_keys=True), layer.visibleSpan, printfile.HARMONIC, 2,
+                                   json.dumps(bend)],
+                           lambda layer=layer, bend=bend: printfile.fit_maps(
+                               spec, [layer], crops, labs(), {layer.piece: bend} if bend else None).get(layer.piece, False))
             if m is not False:
                 maps[layer.piece] = m / (W, H)
         return {"kind": kind, "crops": {p: [x / W, y / H, w / W, h / H] for p, (x, y, w, h) in crops.items()},
                 "maps": maps}
+
+    @staticmethod
+    def _band_map(layer, band, cols: int, rows: int, vis=None):
+        g = printfile.band_grid(band[0], band[1], cols, rows, printfile.BAND_ATTACH[printfile._base(layer.piece)],
+                                printfile.BAND_VISIBLE.get(printfile._base(layer.piece), 1.0) if vis is None else vis,
+                                printfile._base(layer.piece) == "cuff")
+        return False if g is None else printfile.grid_map(g, cols, rows, layer.mesh)
 
     def template_print(self, template_id: str, kind: str | None = None) -> dict:
         """The print template of a mockup template (its own printKind, or guessed from its pieces) and where each of
@@ -837,13 +982,17 @@ class Service:
         if piece not in crops:
             raise AopError(f"piece {piece!r} has no box on the print template {kind!r}", 404)
         g = layer.printGrid if layer.printGrid is not None and layer.printGrid.kind == kind else None
-        cols = int(cols or (g.cols if g else 6))
-        rows = int(rows or (g.rows if g else 8))
-        if not (1 <= cols <= 40 and 1 <= rows <= 40):
-            raise AopError("cols, rows: 1..40")
+        is_band = printfile._base(piece) in printfile.BAND_PIECES
+        dc, dr = printfile.BAND_GRID if is_band else (30, 38) if piece in printfile.HARMONIC else (15, 19)
+        cols = int(cols or (g.cols if g else dc))
+        rows = int(rows or (g.rows if g else dr))
+        if not (1 <= cols <= 80 and 1 <= rows <= 80):
+            raise AopError("cols, rows: 1..80")
         side = {"F": "front", "B": "back", "L": "lsleeve", "R": "rsleeve"}.get(piece)
+        band = self._band_masks(self.prepared(template_id), piece) if is_band else None
         auto = printfile.auto_grid(spec["pieces"].get(side) if side else None, crops[piece], layer.mesh, piece,
-                                   cols, rows)
+                                   cols, rows, band, vis=printfile.visible_span(piece, layer, t.layers),
+                                   labels=self.geo_labels(template_id) if piece in printfile.HARMONIC else None)
         saved = g is not None and (g.cols, g.rows) == (cols, rows)
         return {"kind": kind, "name": spec.get("name") or printfile.KIND_NAMES.get(kind, kind), "piece": piece,
                 "canvas": spec["canvas"], "crop": crops[piece], "cols": cols, "rows": rows,
@@ -865,7 +1014,834 @@ class Service:
             return {"piece": piece, "saved": True}
         return self._edit(template_id, fn)
 
+    def grid_reset(self, template_id: str, piece: str) -> dict:
+        """Drop the piece's saved grid (the render goes back to the machine's fit) and publish; grid_undo brings it
+        back."""
+        prev = self.print_grid(template_id, piece)
+        if prev.get("saved"):
+            f = self._grid_history(template_id, piece)
+            hist = json.loads(f.read_text()) if f.is_file() else []
+            hist.append({k: prev[k] for k in ("cols", "rows", "points", "saved")})
+            f.write_text(json.dumps(hist[-30:]))
+        out = self.set_print_grid(template_id, piece, {"reset": True})
+        self.publish(template_id, f"grid reset {piece}")
+        return out
+
+    def sleeve_view(self, template_id: str, piece: str, turn: float | str | None = None, span=None) -> dict:
+        """How a sleeve (L / R) is turned in the photo, so the fit lays the right half of the flat sleeve on it:
+        `turn` 0 / "front" (default), 0.5 / "3/4", 1 / "side" (outer side to the camera), 2 / "back", or `span`
+        [lo, hi] as is; None for both: the default. Its grid and its cuff's are dropped (refit them: grid_auto)."""
+        if piece not in ("L", "R"):
+            raise AopError("piece: L or R")
+        if span is None and turn is not None:
+            t = printfile.SLEEVE_TURNS.get(turn) if isinstance(turn, str) else turn
+            if t is None:
+                raise AopError(f"turn: a number 0..2 or one of {list(printfile.SLEEVE_TURNS)}")
+            span = printfile.sleeve_span(piece, t)
+
+        def fn(t, d):
+            layer = self._grid_layer(t, piece)
+            layer.visibleSpan = None if span is None else (round(float(span[0]), 4), round(float(span[1]), 4))
+            dropped = []
+            for x in t.layers:
+                if x.piece in (piece, "cuff" + piece) and x.printGrid is not None:
+                    x.printGrid = None
+                    dropped.append(x.piece)
+            return {"piece": piece, "visibleSpan": printfile.visible_span(piece, layer, t.layers),
+                    "grids_dropped": dropped}
+        try:
+            out = self._edit(template_id, fn)
+        except ValidationError as exc:
+            raise AopError(str(exc)) from None
+        self.publish(template_id, f"sleeve view {piece}")
+        return out
+
+    # --- the three build steps, one at a time (fullprint/checks.py; the skill .claude/skills/fullprint-mockup) -------------
+    # --- setup (who does what) and the agent run (fullprint/agent.py) ------------------------------------------------------
+    def settings(self) -> dict:
+        from fullprint import agent
+        return agent.load(self.root)
+
+    def set_settings(self, body: dict) -> dict:
+        """The setup page's settings; `secrets` {gemini|openai|fal|anthropic: key, "" clears} go to secrets.json."""
+        from fullprint import agent, connections
+        body = dict(body or {})
+        secrets = body.pop("secrets", None)
+        try:
+            if secrets is not None:
+                if not isinstance(secrets, dict):
+                    raise ValueError("secrets: {name: key}")
+                connections.save(self.root, secrets)
+            s = agent.save(self.root, body)
+        except (ValueError, TypeError) as exc:
+            raise AopError(str(exc)) from None
+        self._apply_connections(s)
+        return s
+
+    def _apply_connections(self, s: dict | None = None) -> None:
+        from fullprint import connections
+        try:
+            connections.apply(self.root, s or self.settings())
+        except (OSError, ValueError):  # a broken settings file must not stop the server
+            pass
+
+    def settings_status(self) -> dict:
+        from fullprint import agent, connections
+        return {**agent.status(self.settings()), "keys": connections.public(self.root)}
+
+    def settings_test(self, name: str) -> dict:
+        """Try one connection (free): gemini | openai | fal | anthropic | codex | claude."""
+        from fullprint import agent, connections
+        if name == "claude":
+            st = agent.status(self.settings())["claude"]
+            if not st["path"]:
+                return {"ok": False, "detail": "không tìm thấy lệnh claude"}
+            a = st["auth"]
+            return {"ok": bool(a.get("logged_in")),
+                    "detail": f"{st['version']} · {a.get('method') or 'chưa đăng nhập'} · {a.get('config') or ''}"}
+        try:
+            return connections.test(name)
+        except ValueError as exc:
+            raise AopError(str(exc)) from None
+
+    def _ai_client(self, provider: str):
+        """The AI client of `provider` (checked: set up on this server); the setup page's image model / quality
+        when it is the chosen provider."""
+        from fullprint.ai import PROVIDERS, available, make_client
+        if provider not in PROVIDERS:
+            raise AopError(f"provider: one of {list(PROVIDERS)}")
+        if not available().get(provider):
+            raise AopError(f"provider {provider} is not set up on this server (API key / sign-in: setup page)")
+        img = self.settings()["image"]
+        if provider == img["provider"] and provider != "codex":
+            return make_client(provider, img.get("model") or None, img.get("quality") or None)
+        return make_client(provider)
+
+    def agent_job(self, template_id: str, steps=None, pieces=None) -> dict:
+        """The agent builds the template: steps (white, split, grid; default all) each by a `claude -p` run with the
+        project skill, step 3 one run per piece. Needs agent.runner = claude-cli on the setup page."""
+        from fullprint import agent
+        s = self.settings()
+        why = agent.runner_ready(s)
+        if why:
+            raise AopError(why, 409)
+        f = self._dir(template_id) / "agent.json"
+        if f.is_file() and json.loads(f.read_text()).get("status") == "running":
+            raise AopError("an agent run is already going on this template", 409)
+        bad = [x for x in steps or [] if x not in agent.STEPS]
+        if bad:
+            raise AopError(f"steps: {', '.join(agent.STEPS)}")
+        return self.submit("agent", agent.AgentRun(self, template_id, s, steps or agent.STEPS, pieces), own_thread=True)
+
+    def agent_state(self, template_id: str) -> dict:
+        f = self._dir(template_id) / "agent.json"
+        return json.loads(f.read_text()) if f.is_file() else {"status": "none"}
+
+    def _step_job(self, template_id: str, kind: str, provider: str, run) -> dict:
+        """A build step as a job, logged in auto.json like the whole build (the app shows it running)."""
+        self._dir(template_id)
+        client = self._ai_client(provider)
+
+        def fn(job_id):
+            from fullprint.auto import Auto
+            job = self._jobs[job_id]
+            job["progress"] = []
+            state = {"status": "running", "job": job_id, "provider": provider, "started": time.time(), "steps": [],
+                     "only": kind}
+            self._save_auto(template_id, state)
+
+            def log(step):
+                job["progress"].append(step)
+                state["steps"].append(step)
+                self._save_auto(template_id, state)
+            try:
+                result = run(Auto(self, client, log=log))
+            except Exception as exc:
+                msg = exc.message if isinstance(exc, AopError) else str(exc)
+                state.update(status="failed", error=msg[:300], finished=time.time())
+                self._save_auto(template_id, state)
+                if isinstance(exc, ValueError):
+                    raise AopError(str(exc)) from None
+                raise
+            state.update(status="done", finished=time.time())
+            self._save_auto(template_id, state)
+            return result
+        return self.submit(kind, fn)
+
+    def step_white_job(self, template_id: str, provider: str | None = None, fresh: bool = False) -> dict:
+        """Step 1 alone: the AI turns the garment into plain white fabric (white.png, the original kept as
+        original.png). Then `white_check`. Codex is 0đ. fresh: draw anew (not the cached picture of the same ask)."""
+        from fullprint.ai import codex
+        provider = provider or self.settings()["image"]["provider"]
+
+        def run(a):
+            with codex.fresh(fresh):
+                return a.run_white(template_id)
+        return self._step_job(template_id, "white", provider, run)
+
+    def step_split_job(self, template_id: str, provider: str | None = None, publish: bool = True,
+                       fresh: bool = False) -> dict:
+        """Step 2 alone: the AI paints the panel map over step 1's white photo (kept, not redone), the layers,
+        pieces, meshes, seams, light are built (and published). Then `split_check`."""
+        d = self._dir(template_id)
+        if not (d / "white.png").is_file():
+            raise AopError("step 1 first: no white.png (step_white)", 409)
+        from fullprint.auto import AUTO_OPTS
+        provider = provider or self.settings()["image"]["provider"]
+        from fullprint.ai import codex
+
+        def run(a):
+            with codex.fresh(fresh):
+                return a.run_paint(template_id, publish, opts={**AUTO_OPTS, "reuse_white": True})
+        return self._step_job(template_id, "split", provider, run)
+
+    def _white_pair(self, template_id: str):
+        t, d = self._load(template_id)
+        if not (d / "white.png").is_file():
+            raise AopError("no white.png yet (step_white)", 404)
+        white = Image.open(d / "white.png").convert("RGB")
+        src = d / "original.png" if (d / "original.png").is_file() else d / t.image
+        original = np.asarray(Image.open(src).convert("RGB").resize(white.size, Image.LANCZOS))
+        g = None
+        if (d / "garment.png").is_file():
+            g = np.asarray(Image.open(d / "garment.png").convert("L").resize(white.size)) > 127
+        return original, np.asarray(white), g
+
+    def white_check(self, template_id: str) -> dict:
+        from fullprint import checks, pixels
+        original, white, g = self._white_pair(template_id)
+        _, d = self._load(template_id)
+        lab = None
+        if (d / "labels.png").is_file():
+            lab = pixels.load_labels(d, (white.shape[1], white.shape[0]))
+        return checks.white_check(original, white, g, lab)
+
+    def white_view(self, template_id: str) -> bytes:
+        from fullprint import checks
+        return checks.white_view(*self._white_pair(template_id))
+
+    def split_check(self, template_id: str, k: int = 12) -> dict:
+        from fullprint import checks
+        found, _ = self.pixel_issues(template_id, k)
+        return checks.split_summary(found, self.labels(template_id))
+
+    def _grid_ctx(self, template_id: str, piece: str):
+        """(grid {cols, rows, points, saved, auto}, piece mask, template seam (box fractions) or None, prep, info)."""
+        from fullprint import checks
+        g = self.print_grid(template_id, piece)
+        prep = self.prepared(template_id)
+        mask = self._piece_masks(prep).get(piece)
+        if mask is None:
+            raise AopError(f"piece {piece!r} has no mask in the photo", 404)
+        side = {"F": "front", "B": "back", "L": "lsleeve", "R": "rsleeve"}.get(piece)
+        spec = self.print_template(g["kind"])
+        seam = checks.seam_st(spec["pieces"].get(side), g["crop"]) if side else None
+        b = printfile._base(piece)
+        t, _ = self._load(template_id)
+        g["vis"] = printfile.visible_span(piece, next((x for x in t.layers if x.piece == piece), None), t.layers)
+        # pieces sewn on top (a pocket on the body): the seam under them is out of sight, not measured
+        front = [m for k, m in self._piece_masks(prep).items() if b in ("F", "B") and printfile._base(k) == "pocket"]
+        g["covered"] = np.logical_or.reduce(front) if front else None
+        return g, mask, seam, prep, spec
+
+    def _grid_design(self, kind: str, spec: dict, crop) -> np.ndarray:
+        """The piece's box of the template's numbered squares (the test design), small."""
+        f = printfile.numbered_design(self.root / "print-templates" / kind, spec)
+        img = draw._memo("numbered-im", [str(f), str(f.stat().st_mtime)], lambda: Image.open(f).convert("RGB"))
+        W, H = spec["canvas"]
+        k = img.width / W
+        x, y, w, h = crop
+        part = img.crop((round(x * k), round(y * k), round((x + w) * k), round((y + h) * k)))
+        part.thumbnail((900, 900))
+        return np.asarray(part)
+
+    def grid_check(self, template_id: str, piece: str) -> dict:
+        """Step 3, one piece: how its grid (saved, else the machine's) lays the template on it (checks.grid_check),
+        and how the print itself comes out on the piece's pixels (`print`: checks.print_field - what renders: the
+        saved grid, else the machine's fit through the piece's mesh)."""
+        from fullprint import checks
+        g, mask, seam, prep, _ = self._grid_ctx(template_id, piece)
+        out = checks.grid_check(g["points"], g["cols"], g["rows"], mask, seam, g["vis"],
+                                 covered=g.get("covered"))
+        try:
+            out["print"] = self._print_field(template_id, piece, prep)
+        except Exception as exc:  # noqa: BLE001 - the lattice numbers still stand
+            out["print"] = {"error": str(exc)[:200]}
+        return {"piece": piece, "kind": g["kind"], "saved": g["saved"], **out}
+
+    def print_review(self, template_id: str, piece: str | None = None, box=None, design: str | None = None,
+                     defects: bool = True, scale: float | None = None, version: str | int | None = "draft",
+                     size: int = 1100) -> tuple[bytes, dict]:
+        """A close look at what prints: the mockup rendered at the photo's size with `design` (default the template's
+        numbered squares, so a square that repeats, turns or breaks shows), cut to `box` [x0, y0, x1, y1] photo px
+        (else `piece`'s box, else the garment), zoomed to about `size` px, rulers in photo px. With `defects` each
+        piece's print problems are tinted (magenta flip, red tear, blue squeezed, yellow stretched) and grouped into
+        numbered spots, worst first: {spots: [{n, piece, box, flip_px, ...}], box, scale}."""
+        from fullprint import checks
+        from fullprint.pixels import RULER, _font
+        from PIL import ImageDraw
+        t, _ = self._load(template_id)
+        prep = self.prepared(template_id, version)
+        pieces = [layer.piece for layer in t.layers if layer.printable]
+        kind = t.printKind or printfile.guess_kind(pieces)
+        src = design or f"print-template:{kind}/{printfile.NUMBERED}"
+        req = {"templateId": template_id, "design": {"mode": "printFile", "image": src}, "version": version}
+        data, _ms = self.render(req)
+        img = np.asarray(Image.open(io.BytesIO(data)).convert("RGB")).copy()
+        H, W = img.shape[:2]
+        spots = []
+        if defects:
+            pc = self._print_crops(t, prep=prep)
+            full = {k: np.zeros((H, W), bool) for k in checks.DEFECT_COLORS}
+            owner = np.full((H, W), "", object)
+            for lay, lm in zip(prep.layers, prep.maps):
+                m = pc["maps"].get(lay.piece)
+                if m is None or lm.uv is None or (piece and lay.piece != piece):
+                    continue
+                d = checks.print_defects(np.asarray(m, np.float32), lm.uv, lm.alpha > 0.5)
+                if d is None:
+                    continue
+                x0, y0, x1, y1 = lm.box
+                for k in checks.DEFECT_COLORS:
+                    sub = d[k][: y1 - y0, : x1 - x0]
+                    full[k][y0:y0 + sub.shape[0], x0:x0 + sub.shape[1]] |= sub
+                owner[y0:y1, x0:x1][(lm.alpha > 0.5)[: y1 - y0, : x1 - x0]] = lay.piece
+            for k, col in checks.DEFECT_COLORS.items():
+                img[full[k]] = (0.35 * img[full[k]] + 0.65 * np.array(col)).astype(np.uint8)
+            spots = checks.defect_clusters(full)
+            for sp in spots:
+                bx0, by0, bx1, by1 = sp["box"]
+                names = owner[by0:by1, bx0:bx1]
+                names = names[names != ""]
+                sp["piece"] = max(set(names.tolist()), key=names.tolist().count) if names.size else None
+        # the view's box
+        if box is not None:
+            x0, y0, x1, y1 = [int(round(v)) for v in box]
+        else:
+            if piece:
+                lm = next((lm for lay, lm in zip(prep.layers, prep.maps) if lay.piece == piece), None)
+                if lm is None:
+                    raise AopError(f"no piece {piece!r}", 404)
+                x0, y0, x1, y1 = lm.box
+            else:
+                xs = [lm.box for lm in prep.maps if lm.box is not None]
+                x0, y0 = min(b[0] for b in xs), min(b[1] for b in xs)
+                x1, y1 = max(b[2] for b in xs), max(b[3] for b in xs)
+            pad = int(0.04 * max(x1 - x0, y1 - y0)) + 4
+            x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
+        x0, y0 = max(0, x0), max(0, y0)
+        x1, y1 = min(W, x1), min(H, y1)
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            raise AopError("box: outside the photo")
+        sc = float(scale or min(24.0, size / max(x1 - x0, y1 - y0)))
+        vw, vh = max(1, int((x1 - x0) * sc)), max(1, int((y1 - y0) * sc))
+        im = Image.fromarray(img[y0:y1, x0:x1]).resize((vw, vh), Image.NEAREST if sc >= 3 else Image.LANCZOS)
+        out = Image.new("RGB", (vw + RULER, vh + RULER), (245, 245, 245))
+        out.paste(im, (RULER, RULER))
+        dr = ImageDraw.Draw(out)
+        f = _font(11)
+        step = next(s for s in (5, 10, 20, 25, 50, 100, 200, 250, 500) if s * sc >= 46)
+        for x in range(-(-x0 // step) * step, x1 + 1, step):
+            X = RULER + int(round((x - x0) * sc))
+            dr.line([(X, RULER - 6), (X, RULER)], fill=(0, 0, 0))
+            dr.text((X + 2, 4), str(x), fill=(0, 0, 0), font=f)
+        for y in range(-(-y0 // step) * step, y1 + 1, step):
+            Y = RULER + int(round((y - y0) * sc))
+            dr.line([(RULER - 6, Y), (RULER, Y)], fill=(0, 0, 0))
+            dr.text((1, Y + 1), str(y), fill=(0, 0, 0), font=f)
+        for sp in spots:
+            bx0, by0, bx1, by1 = sp["box"]
+            if bx1 < x0 or by1 < y0 or bx0 > x1 or by0 > y1:
+                continue
+            X0, Y0 = RULER + (bx0 - x0) * sc - 3, RULER + (by0 - y0) * sc - 3
+            X1, Y1 = RULER + (bx1 - x0) * sc + 3, RULER + (by1 - y0) * sc + 3
+            dr.rectangle([X0, Y0, X1, Y1], outline=(230, 0, 0), width=2)
+            dr.text((X0 + 2, Y0 - 14), str(sp["n"]), fill=(230, 0, 0), font=_font(13))
+        inside = [sp for sp in spots if not (sp["box"][2] < x0 or sp["box"][3] < y0 or sp["box"][0] > x1
+                                              or sp["box"][1] > y1)]
+        info = {"box": [x0, y0, x1, y1], "scale": round(sc, 3), "design": src, "spots": inside[:40],
+                "spots_in_view": len(inside), "spots_total": len(spots),
+                "legend": "magenta flip, red tear, blue squeezed (<1/4 area), yellow stretched (>4x); red boxes = spots"}
+        buf = io.BytesIO()
+        out.save(buf, "PNG")
+        return buf.getvalue(), info
+
+    def _print_field(self, template_id: str, piece: str, prep) -> dict:
+        """The template point each pixel of the piece prints from (as the render takes it), checked."""
+        from fullprint import checks
+        t, _ = self._load(template_id)
+        pc = self._print_crops(t, prep=prep)
+        m = pc["maps"].get(piece)
+        lm = next((lm for lay, lm in zip(prep.layers, prep.maps) if lay.piece == piece), None)
+        if lm is None or lm.uv is None:
+            return {"error": "no layer map"}
+        if m is None:  # a box laid whole: an even map
+            x, y, w, h = pc["crops"][piece]
+            g = np.linspace(0, 1, 48)
+            m = np.stack(np.meshgrid(x + g * w, y + g * h), -1)
+        return checks.print_field(np.asarray(m, np.float32), lm.uv, lm.alpha > 0.5)
+
+    def step_score(self, template_id: str, step: str) -> dict:
+        """A build step's score 0..100 (checks.PASS passes) and what still fails. white | split | reference | fit
+        (fit: each piece, the step's score = its worst piece)."""
+        from fullprint import checks, gridref
+        t, d = self._load(template_id)
+        if step == "white":
+            if not (d / "white.png").is_file():
+                return {"step": step, "score": None, "ok": False, "issues": ["chưa chạy"]}
+            return {"step": step, **checks.score_white(self.white_check(template_id))}
+        if step == "split":
+            c = self.split_check(template_id)
+            gpx = sum((c.get("panels") or {}).values()) or 1
+            return {"step": step, **checks.score_split(c, gpx)}
+        if step == "reference":
+            if not (d / gridref.REF_FILE).is_file():
+                return {"step": step, "score": None, "ok": False, "issues": ["chưa có ảnh lưới"]}
+            rep = (self._agent_state(d).get("reference_report") or "").strip()
+            notes = self._ref_notes(d)
+            issues = [] if notes else ["chưa có ghi chú phân tích ảnh (bước A)"]
+            return {"step": step, "score": None, "ok": bool(notes), "issues": issues, "report": rep[-1500:]}
+        if step == "fit":
+            pieces = {}
+            for layer in t.layers:
+                if not layer.printable or layer.mesh is None:
+                    continue
+                try:
+                    c = self.grid_check(template_id, layer.piece)
+                except AopError as exc:
+                    pieces[layer.piece] = {"score": None, "ok": False, "issues": [str(exc)]}
+                    continue
+                pieces[layer.piece] = {**checks.score_grid(c), "saved": c.get("saved"),
+                                       "seam_px": (c.get("seam_to_edge_px") or {}).get("median"),
+                                       "coverage": c.get("coverage"), "folds": c.get("folds")}
+            scores = [v["score"] for v in pieces.values() if v["score"] is not None]
+            return {"step": step, "score": min(scores) if scores else None,
+                    "ok": bool(pieces) and all(v["ok"] for v in pieces.values()), "pass": checks.PASS,
+                    "pieces": pieces, "issues": [f"{p}: {i}" for p, v in pieces.items() for i in v["issues"]]}
+        raise AopError("step: white | split | reference | fit")
+
+    @staticmethod
+    def _agent_state(d: Path) -> dict:
+        try:
+            st = json.loads((d / "agent.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        for item in st.get("steps", []):
+            if item.get("reference_report"):
+                return {"reference_report": item["reference_report"]}
+        return {}
+
+    def grid_view(self, template_id: str, piece: str, box=None) -> tuple[bytes, dict]:
+        from fullprint import checks
+        g, mask, seam, prep, spec = self._grid_ctx(template_id, piece)
+        photo = (np.clip(prep.photo, 0, 1) * 255 + 0.5).astype(np.uint8)
+        design = self._grid_design(g["kind"], spec, g["crop"])
+        return checks.grid_view(photo, mask, g["points"], g["cols"], g["rows"], seam, design, vis=g["vis"], box=box)
+
+    def _grid_history(self, template_id: str, piece: str) -> Path:
+        d = self._dir(template_id) / "grid-history"
+        d.mkdir(exist_ok=True)
+        return d / f"{piece}.json"
+
+    def _grid_save(self, template_id: str, piece: str, cols: int, rows: int, points, note: str) -> None:
+        """Save a piece's grid (the one before goes on its undo list), publish (the render uses it at once)."""
+        prev = self.print_grid(template_id, piece)
+        f = self._grid_history(template_id, piece)
+        hist = json.loads(f.read_text()) if f.is_file() else []
+        hist.append({k: prev[k] for k in ("cols", "rows", "points", "saved")})
+        f.write_text(json.dumps(hist[-30:]))
+        self.set_print_grid(template_id, piece, {"cols": cols, "rows": rows,
+                                                 "points": np.asarray(points, float).round(2).tolist()})
+        self.publish(template_id, note)
+
+    SNAP_PASSES = (130, 40, 20)  # max_px of the snaps grid_auto tries after the machine's fit, far to near
+
+    def grid_auto(self, template_id: str, piece: str, cols: int | None = None, rows: int | None = None,
+                  snap: bool | None = None) -> dict:
+        """The machine's fit of one piece (printfile.auto_grid) saved as its grid; then (`snap`) the seam pulled onto
+        the piece's edge in a few passes, each kept only if the seam lands closer without folding the grid. Checked."""
+        from fullprint import checks
+        if snap is None:
+            snap = self.settings()["grid"]["auto_snap"]
+        dc, dr = printfile.BAND_GRID if printfile._base(piece) in printfile.BAND_PIECES else (15, 19)
+        cols, rows = int(cols or dc), int(rows or dr)  # the standard lattice unless asked
+        g = self.print_grid(template_id, piece, cols, rows)
+        _, mask, seam, _, _ = self._grid_ctx(template_id, piece)
+        t, _ = self._load(template_id)
+        vis = printfile.visible_span(piece, next((x for x in t.layers if x.piece == piece), None), t.layers)
+        pts = np.asarray(g["auto"], float)
+        best = checks.grid_check(pts, g["cols"], g["rows"], mask, seam, vis)
+        passes = []
+        for m in self.SNAP_PASSES if snap else ():
+            new, _ = checks.grid_ops(pts, g["cols"], g["rows"], [{"op": "snap", "max_px": m}], mask, seam, vis)
+            c = checks.grid_check(new, g["cols"], g["rows"], mask, seam, vis)
+            med, old = c["seam_to_edge_px"]["median"], best["seam_to_edge_px"]["median"]
+            kept = med is not None and old is not None and med < old - 0.3 and c["folds"] <= best["folds"] \
+                and c["coverage"] >= best["coverage"] - 0.002
+            passes.append({"max_px": m, "median_px": med, "kept": bool(kept)})
+            if kept:
+                pts, best = new, c
+        self._grid_save(template_id, piece, cols, rows, pts, f"ghép tự động {piece}")
+        return {"snap_passes": passes, **self.grid_check(template_id, piece)}
+
+    def grid_edit(self, template_id: str, piece: str, ops: list) -> dict:
+        """Edit one piece's grid (checks.grid_ops: move / affine / snap / smooth on blocks of nodes), save, check."""
+        from fullprint import checks
+        if not isinstance(ops, list) or not ops:
+            raise AopError("ops: a non-empty list")
+        g, mask, seam, _, _ = self._grid_ctx(template_id, piece)
+        try:
+            pts, report = checks.grid_ops(g["points"], g["cols"], g["rows"], ops, mask, seam, g["vis"])
+        except ValueError as exc:
+            raise AopError(str(exc)) from None
+        self._grid_save(template_id, piece, g["cols"], g["rows"], pts, f"chỉnh lưới {piece}")
+        return {"ops": report, **self.grid_check(template_id, piece)}
+
+    def grid_undo(self, template_id: str, piece: str) -> dict:
+        f = self._grid_history(template_id, piece)
+        hist = json.loads(f.read_text()) if f.is_file() else []
+        if not hist:
+            raise AopError("nothing to undo", 409)
+        last = hist.pop()
+        f.write_text(json.dumps(hist))
+        self.set_print_grid(template_id, piece, last if last.get("saved") else {"reset": True})
+        self.publish(template_id, f"hoàn tác lưới {piece}")
+        return self.grid_check(template_id, piece)
+
+    # --- step 3 from a reference picture (fullprint/gridref.py) ---------------------------------------------------------
+    def _ref_notes(self, d: Path, notes: str | None = None) -> str:
+        """The photo notes added to the reference prompt (gridref.NOTES_FILE); `notes` given: saved first."""
+        from fullprint import gridref
+        f = d / gridref.NOTES_FILE
+        if notes is not None:
+            f.write_text(json.dumps({"notes": notes.strip(), "saved": time.time()}, ensure_ascii=False))
+        try:
+            return json.loads(f.read_text()).get("notes") or ""
+        except (OSError, ValueError):
+            return ""
+
+    def ref_lessons(self, add: str | None = None, remove: int | None = None) -> list[str]:
+        """The reference prompt's lessons (every template's prompt; <root>/gridref_lessons.json): what earlier pictures
+        got wrong and the rule that fixed it. `add` a new one, `remove` one by its index."""
+        f = self.root / "gridref_lessons.json"
+        try:
+            items = json.loads(f.read_text())
+        except (OSError, ValueError):
+            items = []
+        changed = False
+        if add and add.strip() and add.strip() not in items:
+            items.append(add.strip()[:400])
+            changed = True
+        if remove is not None and 0 <= remove < len(items):
+            items.pop(remove)
+            changed = True
+        if changed:
+            f.write_text(json.dumps(items[-40:], ensure_ascii=False, indent=1))
+        return items[-40:]
+
+    def _machine_print(self, template_id: str, version="draft") -> Image.Image:
+        """The mockup with the template's numbered squares as the machine lays them now (photo-sized RGB)."""
+        t, _ = self._load(template_id)
+        pieces = [x.piece for x in t.layers if x.printable]
+        kind = t.printKind or printfile.guess_kind(pieces)
+        req = {"templateId": template_id, "version": version,
+               "design": {"mode": "printFile", "image": f"print-template:{kind}/{printfile.NUMBERED}"}}
+        data, _ms = self.render(req)
+        return Image.open(io.BytesIO(data)).convert("RGB")
+
+    def grid_reference_diff(self, template_id: str, step: int = 24) -> tuple[bytes, dict]:
+        """How far the reference picture (grid_ref.png) moved the print from the machine's (dense optical flow, px
+        per piece): small = the picture keeps the measured geometry and only adds folds / light; large = it drew its
+        own layout. Compared with grid_ref_base.png (what refine mode was given), else the machine's print now.
+        (png: the reference tinted green -> red by how far, arrows; info {pieces: {median_px, p90_px, ...}})."""
+        from fullprint import gridref
+        t, d = self._load(template_id)
+        f = d / gridref.REF_FILE
+        if not f.is_file():
+            raise AopError("no reference picture yet (grid_reference)", 404)
+        ref = Image.open(f).convert("RGB")
+        bf = d / gridref.REF_BASE
+        base = Image.open(bf).convert("RGB") if bf.is_file() else self._machine_print(template_id)
+        base = base.resize(ref.size, Image.LANCZOS)
+        masks = self._piece_masks(self.prepared(template_id))
+        R, B = np.asarray(ref), np.asarray(base)
+        masks = {k: (m if m.shape == R.shape[:2] else
+                     cv2.resize(m.astype(np.uint8), ref.size, interpolation=cv2.INTER_NEAREST).astype(bool))
+                 for k, m in masks.items() if m is not None}
+        flow, stats = gridref.flow_diff(B, R, masks)
+        garment = np.logical_or.reduce(list(masks.values())) if masks else np.ones(R.shape[:2], bool)
+        img = Image.fromarray(gridref.flow_view(R, flow, garment, step))
+        img.thumbnail((1400, 1400))
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        mags = [v["median_px"] for v in stats.values()]
+        return buf.getvalue(), {"base": "grid_ref_base.png" if bf.is_file() else "machine print now",
+                                "pieces": stats, "median_px": round(float(np.median(mags)), 1) if mags else None}
+
+    def grid_from_reference(self, template_id: str, piece: str, edge_px: float = 12.0, max_px: float = 20.0) -> dict:
+        """Bend the piece's grid by the folds the reference picture drew: each lattice node moves by the optical flow
+        (machine print -> grid_ref.png) at its photo point, capped at `max_px` (a larger move is the model's own
+        layout, not a fold), faded to 0 within `edge_px` of the piece's edge (the seams stay where they were measured).
+        For a refine-mode picture (grid_reference mode=refine). Saved like grid_edit (grid_undo goes back)."""
+        from fullprint import gridref
+        t, d = self._load(template_id)
+        f = d / gridref.REF_FILE
+        if not f.is_file():
+            raise AopError("no reference picture yet (grid_reference mode=refine)", 404)
+        g, mask, seam, prep, _ = self._grid_ctx(template_id, piece)
+        if not g["saved"] and piece in printfile.HARMONIC:
+            # unsaved, it renders by the harmonic fit through its mesh (finer than any lattice): saving a lattice
+            # here made it worse (b9b8 R 98 -> 0)
+            raise AopError(f"{piece} renders by the harmonic fit (no saved grid): left as it is", 409)
+        ref = np.asarray(Image.open(f).convert("RGB").resize(mask.shape[::-1], Image.LANCZOS))
+        bf = d / gridref.REF_BASE
+        base = Image.open(bf).convert("RGB") if bf.is_file() else self._machine_print(template_id)
+        base = np.asarray(base.resize(mask.shape[::-1], Image.LANCZOS))
+        flow, stats = gridref.flow_diff(base, ref, {piece: mask})
+        P = np.asarray(g["points"], np.float64)
+        h, w = mask.shape
+        xi = np.clip(np.round(P[:, 0]).astype(int), 0, w - 1)
+        yi = np.clip(np.round(P[:, 1]).astype(int), 0, h - 1)
+        dist = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
+        fade = np.clip(dist[yi, xi] / max(edge_px, 1e-6), 0, 1)
+        mv = flow[yi, xi].astype(np.float64)
+        n = np.hypot(mv[:, 0], mv[:, 1])
+        mv *= (np.minimum(n, max_px) / np.maximum(n, 1e-9))[:, None]
+        new = P + mv * fade[:, None]
+        before = checks_mod().score_grid(self.grid_check(template_id, piece))["score"]
+        self._grid_save(template_id, piece, g["cols"], g["rows"], new, f"lưới {piece} theo nếp ảnh tham chiếu")
+        out = self.grid_check(template_id, piece)
+        return {"flow": stats.get(piece), "moved_median_px": round(float(np.median(np.hypot(*(mv * fade[:, None]).T))), 1),
+                "score_before": before, "score": checks_mod().score_grid(out)["score"], **out}
+
+    def grid_reference_job(self, template_id: str, provider: str | None = None, notes: str | None = None,
+                           mode: str = "dress", fresh: bool = False) -> dict:
+        """The image model (Codex, 0đ; it only draws) dresses step 1's white garment in the print template's numbered
+        squares (cut pieces only): grid_ref.png, photo-sized. `notes`: what was read on this photo (pose, outer
+        lines, what to avoid), added to the prompt and kept for the next run (None: the kept ones). A job; then
+        grid_reference_view / grid_labels per piece. fresh: draw anew (not the cached picture of the same ask)."""
+        from fullprint import gridref
+        from fullprint.ai import codex
+        t, d = self._load(template_id)
+        if not (d / "white.png").is_file():
+            raise AopError("step 1 first: no white.png (step_white)", 409)
+        provider = provider or self.settings()["image"]["provider"]
+        client = self._ai_client(provider)
+        if not hasattr(client, "edit_images"):
+            raise AopError(f"provider {provider} cannot take two pictures (use codex)")
+        pieces = [x.piece for x in t.layers if x.printable]
+        kind = t.printKind or printfile.guess_kind(pieces)
+        spec = self.print_template(kind)
+        if mode not in ("dress", "refine"):
+            raise AopError("mode: dress | refine")
+        if mode == "refine":
+            # the dress mode's notes / lessons (red lines, how to wrap a sleeve) do not apply: only notes given now
+            text = gridref.refine_prompt(spec, notes or "")
+        else:
+            text = gridref.prompt(spec, pieces, self._ref_notes(d, notes), self.ref_lessons())
+
+        def fn(job_id):
+            white = Image.open(d / "white.png").convert("RGB")
+            if mode == "refine":  # the machine's print (correct seams): the model only makes it look real
+                second = self._machine_print(template_id)
+                second.save(d / gridref.REF_BASE)
+            else:
+                num = Image.open(printfile.numbered_design(self.root / "print-templates" / kind, spec))
+                second = gridref.cut_template(spec, num, pieces)
+                second.save(d / gridref.REF_TEMPLATE)
+                (d / gridref.REF_BASE).unlink(missing_ok=True)
+            t0 = time.perf_counter()
+            with codex.fresh(fresh):
+                out = client.edit_images([white, second], text)
+            photo = self.read_image(t.image, d)
+            out.convert("RGB").resize(photo.size, Image.LANCZOS).save(d / gridref.REF_FILE)
+            return {"file": gridref.REF_FILE, "kind": kind, "mode": mode, "s": round(time.perf_counter() - t0, 1),
+                    "cost_usd": sum((r.get("cost_usd") or 0) for r in client.usage)}
+        return self.submit("reference", fn)
+
+    def grid_reference_input(self, template_id: str) -> dict:
+        """What the reference job sends the image model: {prompt, template (the cut pieces' file, made now if
+        missing), white, reference (whether grid_ref.png exists)}."""
+        from fullprint import gridref
+        t, d = self._load(template_id)
+        pieces = [x.piece for x in t.layers if x.printable]
+        kind = t.printKind or printfile.guess_kind(pieces)
+        spec = self.print_template(kind)
+        f = d / gridref.REF_TEMPLATE
+        if not f.is_file() and pieces:
+            num = Image.open(printfile.numbered_design(self.root / "print-templates" / kind, spec))
+            gridref.cut_template(spec, num, pieces).save(f)
+        notes = self._ref_notes(d)
+        return {"kind": kind, "prompt": gridref.prompt(spec, pieces, notes, self.ref_lessons()), "notes": notes,
+                "lessons": self.ref_lessons(),
+                "base_prompt": gridref.base_prompt(spec, pieces), "template": f.is_file(),
+                "white": (d / "white.png").is_file(), "reference": (d / gridref.REF_FILE).is_file()}
+
+    def grid_reference_brief(self, template_id: str) -> tuple[bytes, bytes, dict]:
+        """Step A of the reference (the agent reads the photo before the image model draws): (white photo PNG with a
+        ruler-free 1024 px view, the cut template PNG, grid_reference_input's info + the photo's pieces)."""
+        info = self.grid_reference_input(template_id)
+        t, d = self._load(template_id)
+        from fullprint import gridref
+        out = []
+        for name in ("white.png", gridref.REF_TEMPLATE):
+            if not (d / name).is_file():
+                raise AopError(f"no {name} yet (step 1 first)", 409)
+            im = Image.open(d / name).convert("RGB")
+            im.thumbnail((1024, 1024))
+            buf = io.BytesIO()
+            im.save(buf, "PNG")
+            out.append(buf.getvalue())
+        info["pieces"] = [x.piece for x in t.layers if x.printable]
+        info["photo_size"] = list(self.read_image(t.image, d).size)
+        return out[0], out[1], info
+
+    def _numbered_mock(self, template_id: str, kind: str, size) -> np.ndarray:
+        data, _ = self.render({"templateId": template_id, "maxSize": max(size),
+                               "design": {"mode": "printFile", "image": f"print-template:{kind}/{printfile.NUMBERED}"}})
+        im = Image.open(io.BytesIO(data)).convert("RGB")
+        return np.asarray(im if im.size == tuple(size) else im.resize(size, Image.LANCZOS))
+
+    def grid_reference_view(self, template_id: str, piece: str, box=None, scale: float | None = None):
+        """(PNG [reference | now], info): the reference picture and the current mockup of the numbered squares over
+        a photo box (default: the piece's), rulers in photo px; info lists the piece's labels with where the grid
+        puts them now (`now`), the ones on the piece's visible part first."""
+        from fullprint import gridref
+        t, d = self._load(template_id)
+        f = d / gridref.REF_FILE
+        if not f.is_file():
+            raise AopError("no reference picture yet (grid_reference)", 404)
+        g, mask, _, _, spec = self._grid_ctx(template_id, piece)
+        ref = np.asarray(Image.open(f).convert("RGB"))
+        size = (ref.shape[1], ref.shape[0])
+        mock = self._numbered_mock(template_id, g["kind"], size)
+        h, w = ref.shape[:2]
+        if box is None:
+            ys, xs = np.nonzero(mask)
+            m = 24
+            box = [max(0, xs.min() - m), max(0, ys.min() - m), min(w, xs.max() + m + 1), min(h, ys.max() + m + 1)]
+        x0, y0, x1, y1 = [int(v) for v in box]
+        scale = float(scale or min(2.0, 760 / max(1, x1 - x0), 1100 / max(1, y1 - y0)))
+        labs = gridref.piece_labels(spec, piece, g["crop"])
+        now = gridref.lattice_eval(g["points"], g["cols"], g["rows"], np.array([[s, t_] for _, s, t_ in labs])) \
+            if labs else np.zeros((0, 2))
+        near = cv2.dilate(mask.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
+        items = []
+        for (name, _, _), (x, y) in zip(labs, now):
+            vis = 0 <= int(y) < h and 0 <= int(x) < w and bool(near[int(y), int(x)])
+            items.append({"label": name, "now": [round(float(x)), round(float(y))], "on_piece": vis})
+        items.sort(key=lambda it: not it["on_piece"])
+        png = gridref.view(ref, mock, (x0, y0, x1, y1), [(it["label"], *it["now"]) for it in items if it["on_piece"]],
+                           scale)
+        buf = io.BytesIO()
+        png.save(buf, "PNG")
+        info = {"piece": piece, "box": [x0, y0, x1, y1], "scale": round(scale, 3),
+                "image_px_to_photo": f"each panel: photo_x = {x0} + (panel_x - 30) / {round(scale, 3)}; "
+                                     f"photo_y = {y0} + (panel_y - 30) / {round(scale, 3)}",
+                "labels": items}
+        return buf.getvalue(), info
+
+    BEND_FILE = "print_bend.json"  # {piece: {kind, labels: [{label, x, y}], history: [...]}}: Claude's reading
+
+    def _bend_store(self, template_id: str) -> tuple[Path, dict]:
+        _, d = self._load(template_id)
+        f = d / self.BEND_FILE
+        try:
+            return f, json.loads(f.read_text())
+        except (OSError, ValueError):
+            return f, {}
+
+    def _bend_points(self, t, kind: str, spec: dict, piece: str):
+        """The labels Claude read on the reference for this piece, as [(template canvas px, photo px)] (None: none)."""
+        from fullprint import gridref
+        if not t.id or piece not in printfile.HARMONIC:
+            return None
+        try:
+            d = self.root / "templates" / t.id
+            data = json.loads((d / self.BEND_FILE).read_text()).get(piece) or {}
+        except (OSError, ValueError):
+            return None
+        if data.get("kind") != kind or not data.get("labels"):
+            return None
+        out = []
+        for lb in data["labels"]:
+            p = gridref.label_point(spec, str(lb.get("label", "")), piece)
+            if p is not None:
+                out.append([[float(p[0]), float(p[1])], [float(lb["x"]), float(lb["y"])]])
+        return out or None
+
+    def grid_bend(self, template_id: str, piece: str, labels: list | None, reset: bool = False) -> dict:
+        """Bend the piece's machine fit through the labels read on the reference ([{label, x, y}] photo px of each
+        square's centre there): kept beside the fit (not a lattice: a saved lattice folded at a covered edge), the
+        moves fade to none at the piece's edge so the seams stay. reset: drop them. Then publish and check."""
+        if piece not in printfile.HARMONIC:
+            raise AopError(f"bend: only {', '.join(printfile.HARMONIC)} (the others: grid_labels)")
+        t, _ = self._load(template_id)
+        pieces = [x.piece for x in t.layers if x.printable]
+        kind = t.printKind or printfile.guess_kind(pieces)
+        f, data = self._bend_store(template_id)
+        cur = data.get(piece) or {}
+        hist = (cur.get("history") or [])[-20:]
+        if cur.get("labels"):
+            hist.append(cur["labels"])
+        if reset:
+            data[piece] = {"kind": kind, "labels": [], "history": hist}
+        else:
+            good = [{"label": str(lb["label"]).upper(), "x": float(lb["x"]), "y": float(lb["y"])} for lb in labels or []
+                    if lb.get("label") and lb.get("x") is not None and lb.get("y") is not None]
+            if len(good) < 3:
+                raise AopError("give at least 3 labels [{label, x, y}]")
+            data[piece] = {"kind": kind, "labels": good, "history": hist}
+        f.write_text(json.dumps(data, ensure_ascii=False))
+        g = self.print_grid(template_id, piece)
+        if g.get("saved"):  # a saved lattice wins in the render: drop it so the bent fit shows
+            self.grid_reset(template_id, piece)
+        self.publish(template_id, f"uốn {piece} theo nhãn ảnh tham chiếu")
+        return {"labels": len(data[piece]["labels"]), **self.grid_check(template_id, piece)}
+
+    def grid_labels(self, template_id: str, piece: str, labels: list, dense: bool = True, local: bool = True,
+                    mode: str | None = None) -> dict:
+        """The piece's grid bent through the labels read on the reference ([{label, x, y}] photo px of each square's
+        centre there); saved (undo with grid_undo) and checked. dense: a 48 x 48 lattice (bands 48 x 6). local: only the
+        bending is taken (the overall shift / squeeze left out, the seams keep the grid's place); False: all of it.
+        mode overrides local: "local" | "pinned" (all of the move inside, none at the piece's edge: the reference's
+        look with the measured seams) | "free" (all of it, edges too)."""
+        from fullprint import gridref
+        if mode == "bend":
+            return self.grid_bend(template_id, piece, labels)
+        if mode:
+            if mode not in ("local", "pinned", "free"):
+                raise AopError("mode: local | pinned | free | bend")
+            local = mode == "local"
+        pin = mode == "pinned"
+        g, mask, _, _, spec = self._grid_ctx(template_id, piece)
+        band = printfile._base(piece) in printfile.BAND_PIECES
+        dist = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
+
+        def edge_dist(pts):  # px inside the piece's edge, 0 outside
+            p = np.asarray(pts)
+            xi = np.clip(np.round(p[:, 0]).astype(int), 0, mask.shape[1] - 1)
+            yi = np.clip(np.round(p[:, 1]).astype(int), 0, mask.shape[0] - 1)
+            return dist[yi, xi]
+        size = ((48, 6) if band else (48, 48)) if dense else None
+        try:
+            r = gridref.fit(g["points"], g["cols"], g["rows"], g["crop"], spec, piece, labels or [], size, local=local,
+                            vis=g["vis"], pin_edges=pin, edge_dist=edge_dist if pin else None)
+        except ValueError as exc:
+            raise AopError(str(exc)) from None
+        self._grid_save(template_id, piece, r["cols"], r["rows"], r["points"],
+                        f"lưới {piece} theo ảnh tham chiếu ({len(r['used'])} nhãn)")
+        return {"used": r["used"], "dropped": r["dropped"], "unknown": r["unknown"],
+                "trend_left_out_px": r.get("trend_left_out_px"),
+                **self.grid_check(template_id, piece)}
+
     # --- the pixel label map (step 2 by hand) ---------------------------------------------------------------------------
+    def geo_labels(self, template_id: str) -> np.ndarray:
+        """The label map as the pieces' shapes see it (pixels.bridge_labels): gaps a thin thing in front cuts into a
+        piece belong to it. For the fits; the print's masks keep the gaps."""
+        from fullprint.pixels import bridge_labels
+        return bridge_labels(self.labels(template_id))
+
     def labels(self, template_id: str) -> np.ndarray:
         """(h, w) int label map of the photo: 0 not garment, 1 + index in layers.NAMES. From labels.png (an
         automatic build or an earlier hand edit), else drawn from the pieces' masks."""
@@ -926,7 +1902,8 @@ class Service:
         auto = Auto(self, None)
         try:
             light = "mix" if (d / "white.png").is_file() and (d / "garment_white.png").is_file() else "image"
-            report = auto.from_labels(template_id, lab, g, rgb, publish=bool(body.get("publish", True)), shading=light)
+            report = auto.from_labels(template_id, lab, g, rgb, publish=bool(body.get("publish", True)), shading=light,
+                                      smooth=bool(body.get("smoothSeams", False)))
         except ValueError as exc:
             raise AopError(str(exc))
         return {"id": template_id, "pieces": [s for s in auto.steps if s["step"] == "pieces"][0],
@@ -943,6 +1920,38 @@ class Service:
         except pixels.PixelError as exc:
             raise AopError(str(exc), 409)
         return pixels, t, d, photo, lab
+
+    def _lines(self, d, shape) -> np.ndarray | None:
+        """seamlines.png (the stitches the image model traced, seam_lines) or None."""
+        f = d / "seamlines.png"
+        if not f.is_file():
+            return None
+        m = np.asarray(Image.open(f).convert("L"))
+        return m if m.shape == tuple(shape[:2]) else None
+
+    def seam_lines(self, template_id: str, provider: str = "codex", client=None, fresh: bool = False) -> dict:
+        """The image model traces every sewn seam on the white photo (seamlines.py, Codex 0đ, ~60 s), saved as
+        seamlines.png; labels_refine seam and labels_apply then follow it, the split check scores off_seam."""
+        from fullprint import seamlines
+        from fullprint.ai import codex as codex_mod
+        pixels, t, d, photo, lab = self._pix(template_id)
+        if client is None:
+            client = self._ai_client(provider)
+        with codex_mod.fresh(bool(fresh)):
+            m, info = seamlines.draw(client, self._base(t, d, photo, "white") if (d / "white.png").is_file() else photo,
+                                     lab)
+        Image.fromarray(m).save(d / "seamlines.png")
+        return {**info, "file": "seamlines.png", "off_seam_px": int(seamlines.off_lines(lab, m).sum())}
+
+    def seam_lines_job(self, template_id: str, provider: str = "codex", fresh: bool = False) -> dict:
+        """seam_lines as a job (~60-120 s): jobs_wait for its result."""
+        self._dir(template_id)
+        return self.submit("seamlines", lambda: self.seam_lines(template_id, provider, fresh=fresh))
+
+    def _skin_refs(self, t, d, photo: np.ndarray) -> list:
+        """The other version of the photo the skin check must agree with: white.png only. After step 1 the white
+        garment is the one truth (the user's rule) - original.png is never consulted, its garment outline differs."""
+        return [self._base(t, d, photo, b) for b in ("white",) if (d / f"{b}.png").is_file()]
 
     def _base(self, t, d, photo: np.ndarray, base: str) -> np.ndarray:
         h, w = photo.shape[:2]
@@ -995,8 +2004,9 @@ class Service:
         """A zoomed look at the panel map (see pixels.view): PNG + how its px map to the photo."""
         pixels, t, d, photo, lab = self._pix(template_id)
         try:
-            white = self._base(t, d, photo, "white") if defects and (d / "white.png").is_file() else None
-            dm = pixels.defect_maps(photo, lab, (lab > 0).astype(np.float32), white) if defects else None
+            dm = pixels.defect_maps(photo, lab, (lab > 0).astype(np.float32), self._skin_refs(t, d, photo),
+                                    self._lines(d, lab.shape)) \
+                if defects else None
             img, info = pixels.view(self._base(t, d, photo, base), lab, box, scale, float(fill), bool(outline), grid,
                                     marks, dm)
         except pixels.PixelError as exc:
@@ -1011,12 +2021,180 @@ class Service:
             raise AopError("points: [[x, y], ...]")
         return pixels.pixel_info(photo, white, lab, g, points)
 
+    def seam_graph(self, template_id: str, level=1, box=None, scale=None, base: str = "white",
+                   image: bool = True) -> tuple[bytes | None, dict]:
+        """The seam graph (seamgraph.py, the editor's "Lưới viền"): seams between pieces as lines with numbered
+        points, the outline too. PNG (pixels.view + the lines) + the seams / nodes and the graph's version."""
+        from fullprint import seamgraph
+        pixels, t, d, photo, lab = self._pix(template_id)
+        try:
+            lv = seamgraph.level_of(level)
+            g = seamgraph.Graph(lab, lv)
+            h, w = lab.shape
+            bx = pixels.box_of(box, w, h) if box is not None else None
+            info = {"graph": g.describe(bx), "version": seamgraph.version(lab, lv),
+                    "coords": "points are pixel CORNERS: x = 500 is the line between px 499 and 500"}
+            if not image:
+                return None, info
+            img, vi = pixels.view(self._base(t, d, photo, base), lab, box, scale, 0.0, True, None, None, None)
+            info = {**vi, **info}
+            seamgraph.draw(img, info, g, pixels.RULER)
+        except (pixels.PixelError, seamgraph.GraphError) as exc:
+            raise AopError(str(exc))
+        return pixels.png(img), info
+
+    def seam_graph_edit(self, template_id: str, ops: list, level=1, version: str | None = None,
+                        note: str = "") -> dict:
+        """Move seams of the graph (seamgraph.Graph.run): points, inserted points, whole lines, end nodes, outline
+        lines too. Saved with undo (labels_undo); `version` from seam_graph guards against a changed map."""
+        from fullprint import seamgraph
+        pixels, t, d, photo, lab = self._pix(template_id)
+        with self._edit_lock(template_id):
+            try:
+                lv = seamgraph.level_of(level)
+                if version and version != seamgraph.version(lab, lv):
+                    raise AopError("the panel map (or level) changed since that seam_graph: look again", 409)
+                g = seamgraph.Graph(lab, lv)
+                out, per_op = g.run(ops)
+            except seamgraph.GraphError as exc:
+                raise AopError(str(exc))
+            changed = int((out != lab).sum())
+            depth = pixels.save_labels(d, out, note or f"seam graph x{len(ops)}") if changed else None
+        return {"changed_px": changed, "px_per_op": per_op, "undo_depth": depth, "applied": False,
+                "outline_px_changed": int(((out > 0) != (lab > 0)).sum()),
+                "version": seamgraph.version(out, lv),
+                "seams": [{k: v for k, v in sm.items() if k != "points"} | {"n_points": len(sm["points"])}
+                          for sm in seamgraph.Graph(out, lv).describe()["seams"]] if changed else None}
+
+    def border_tour(self, template_id: str, what: str = "all", page: int = 0, tile: int = 64, scale: float = 5.0,
+                    base: str = "white", defects: bool = False, flagged: bool = False) -> tuple[bytes, dict]:
+        """Every border of the garment zoomed in pages of 16 (tour.py): what = all | outline | seams; flagged =
+        only where a check flags px (with a margin). One call shows what a person sees scanning the outline."""
+        from fullprint import tour
+        pixels, t, d, photo, lab = self._pix(template_id)
+        if what not in ("all", "outline", "seams"):
+            raise AopError("what: all | outline | seams")
+        dm = pixels.defect_maps(photo, lab, (lab > 0).astype(np.float32), self._skin_refs(t, d, photo),
+                                self._lines(d, lab.shape)) if (defects or flagged) else None
+        focus = None
+        if flagged:
+            import cv2
+            anyd = np.zeros(lab.shape, np.uint8)
+            for m in dm.values():
+                anyd |= m.astype(np.uint8)
+            focus = cv2.dilate(anyd, np.ones((15, 15), np.uint8)) > 0
+        boxes = tour.tour_boxes(lab, what, int(tile), focus)
+        pages = max(1, (len(boxes) + tour.PER_PAGE - 1) // tour.PER_PAGE)
+        page = max(0, min(int(page), pages - 1))
+        sel = boxes[page * tour.PER_PAGE:(page + 1) * tour.PER_PAGE]
+        n0 = page * tour.PER_PAGE
+        img = tour.sheet(self._base(t, d, photo, base), lab, sel, float(scale), 0.0, dm if defects else None,
+                         [f"#{n0 + i + 1}  x{b[0]}-{b[2]} y{b[1]}-{b[3]}" for i, b in enumerate(sel)])
+        return pixels.png(img), {"page": page, "pages": pages, "tiles": len(boxes),
+                                 "boxes": {n0 + i + 1: b for i, b in enumerate(sel)}}
+
+    # --- the person's marks (circled in the pixel editor: "this is wrong") -------------------------------------------
+    def marks(self, template_id: str, open_only: bool = False) -> list:
+        _, d = self._load(template_id)
+        f = d / "marks.json"
+        items = json.loads(f.read_text()) if f.is_file() else []
+        return [m for m in items if not m.get("done")] if open_only else items
+
+    def _save_marks(self, d, items) -> None:
+        (d / "marks.json").write_text(json.dumps(items, ensure_ascii=False, indent=1))
+
+    def mark_add(self, template_id: str, box, note: str = "", chat: str | None = None) -> dict:
+        _, d = self._load(template_id)
+        if not (isinstance(box, list) and len(box) == 4):
+            raise AopError("box: [x0, y0, x1, y1] photo px")
+        x0, y0, x1, y1 = (int(round(float(v))) for v in box)
+        m = {"id": uuid.uuid4().hex[:8], "box": [min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)],
+             "note": str(note or "")[:500], "created": time.time(), "done": False}
+        if chat:
+            m["chat"] = chat  # the chat message it came with
+        with self._edit_lock(template_id):
+            items = self.marks(template_id)
+            items.append(m)
+            self._save_marks(d, items)
+        return m
+
+    def mark_update(self, template_id: str, mark_id: str, done: bool | None = None, reply: str | None = None,
+                    delete: bool = False) -> dict:
+        _, d = self._load(template_id)
+        with self._edit_lock(template_id):
+            items = self.marks(template_id)
+            m = next((x for x in items if x["id"] == mark_id), None)
+            if m is None:
+                raise AopError(f"no mark {mark_id}", 404)
+            if delete:
+                items.remove(m)
+            else:
+                if done is not None:
+                    m["done"] = bool(done)
+                if reply is not None:
+                    m["reply"] = str(reply)[:1000]
+            self._save_marks(d, items)
+        return {"deleted": mark_id} if delete else m
+
+    # --- the detail page's chat (fullprint/chat.py): the agent fixes what the person asks -----------------------------
+    def chat(self, template_id: str) -> dict:
+        from fullprint import chat
+        self._load(template_id)
+        return chat.view(self, template_id)
+
+    def chat_send(self, template_id: str, body: dict) -> dict:
+        from fullprint import chat
+        self._load(template_id)
+        marks = body.get("marks") or []
+        if not isinstance(marks, list) or len(marks) > 30:
+            raise AopError("marks: up to 30 [{box: [x0, y0, x1, y1], note}]")
+        try:
+            return chat.send(self, template_id, body.get("text", ""), str(body.get("step") or ""), marks)
+        except ValueError as exc:
+            raise AopError(str(exc)) from None
+        except (PermissionError, RuntimeError) as exc:
+            raise AopError(str(exc), 409) from None
+
+    def chat_stop(self, template_id: str) -> dict:
+        from fullprint import chat
+        return {"stopped": chat.stop(template_id)}
+
+    def chat_clear(self, template_id: str) -> dict:
+        from fullprint import chat
+        self._load(template_id)
+        try:
+            return chat.clear(self, template_id)
+        except RuntimeError as exc:
+            raise AopError(str(exc), 409) from None
+
+    def marks_view(self, template_id: str, scale: float | None = None, base: str = "white",
+                   defects: bool = True) -> tuple[bytes, dict]:
+        """The open marks zoomed side by side (the mark in a yellow frame, 40% margin round it)."""
+        from fullprint import tour
+        pixels, t, d, photo, lab = self._pix(template_id)
+        items = self.marks(template_id, open_only=True)
+        h, w = lab.shape
+        boxes, frames, labels = [], [], []
+        for i, m in enumerate(items):
+            x0, y0, x1, y1 = m["box"]
+            side = max(x1 - x0, y1 - y0, 24)
+            pad = int(side * 0.4) + 6
+            cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+            half = side // 2 + pad
+            boxes.append([max(0, cx - half), max(0, cy - half), min(w, cx + half), min(h, cy + half)])
+            frames.append(m["box"])
+            labels.append(f"#{i + 1} {m['id']}: {m['note'][:40]}")
+        dm = pixels.defect_maps(photo, lab, (lab > 0).astype(np.float32), self._skin_refs(t, d, photo),
+                                self._lines(d, lab.shape)) if defects and boxes else None
+        sc = scale or (min(8.0, max(2.0, 320 / max((b[2] - b[0]) for b in boxes))) if boxes else 4.0)
+        img = tour.sheet(self._base(t, d, photo, base), lab, boxes, float(sc), 0.0, dm, labels, frames)
+        return pixels.png(img), {"marks": items, "scale": sc}
+
     def pixel_issues(self, template_id: str, k: int = 12) -> tuple[list, bytes]:
         """Where the map looks wrong (pixels.issues) + an overview with the boxes numbered."""
         pixels, t, d, photo, lab = self._pix(template_id)
         g = (lab > 0).astype(np.float32)
-        white = self._base(t, d, photo, "white") if (d / "white.png").is_file() else None
-        found = pixels.issues(photo, lab, g, int(k), white=white)
+        found = pixels.issues(photo, lab, g, int(k), white=self._skin_refs(t, d, photo), lines=self._lines(d, lab.shape))
         img, _ = pixels.view(photo, lab, None, None, 0.0, True, False, [{"box": f["box"]} for f in found])
         return found, pixels.png(img)
 
@@ -1036,7 +2214,8 @@ class Service:
         return {"ops": report, "changed_px": int((out != lab).sum()), "undo_depth": depth, "applied": False}
 
     def labels_refine(self, template_id: str, box, method: str = "snap", piece=None, radii=None, band: int = 6,
-                      client=None, provider: str = "codex") -> dict:
+                      client=None, provider: str = "codex", other=None, grow: bool = False,
+                      use_lines: bool = True) -> dict:
         """snap (borders onto the photo's edges) | grabcut (piece vs the rest, by colour) | repaint (the image model
         repaints the zoomed box: one AI call)."""
         pixels, t, d, photo, lab = self._pix(template_id)
@@ -1048,20 +2227,58 @@ class Service:
                 if piece is None:
                     raise AopError("grabcut needs the piece to decide")
                 out = pixels.refine_grabcut(lab, photo, box, piece, int(band))
+            elif method == "seam":
+                if piece is None:
+                    raise AopError("seam needs the piece (and optionally `other`, the neighbour)")
+                lines = self._lines(d, lab.shape) if use_lines else None
+                gd = None
+                if lines is not None:
+                    from fullprint.seamlines import guide
+                    gd = guide(lines, lab)
+                out = pixels.refine_seam(lab, photo, box, piece, other, int(band) if band != 6 else (12 if gd is not None else 20),
+                                         near=0.1 if grow or gd is not None else 0.3, grow=bool(grow), guide=gd)
+                info["followed"] = "seamlines" if gd is not None else "photo grooves"
+                out = pixels.smooth_borders(out, box)  # the snapped line follows the groove px by px: no steps
+            elif method == "outline":
+                out = pixels.snap_outline(lab, photo, box, 3 if band == 6 else int(band))
+            elif method == "smooth":
+                out = (pixels.smooth_borders(lab, box) if band == 6
+                       else pixels.smooth_outline(pixels.smooth_seams(lab, box, float(band)), box))
             elif method == "repaint":
                 if client is None:
-                    from fullprint.ai import PROVIDERS, available, make_client
-                    if provider not in PROVIDERS or not available().get(provider):
-                        raise AopError(f"provider {provider} is not set up on this server")
-                    client = make_client(provider)
+                    client = self._ai_client(provider)
                 out, info = pixels.refine_repaint(client, lab, photo, box)
             else:
-                raise AopError("method: snap, grabcut or repaint")
+                raise AopError("method: snap, grabcut, seam, outline, smooth or repaint")
         except pixels.PixelError as exc:
             raise AopError(str(exc))
         with self._edit_lock(template_id):
             depth = pixels.save_labels(d, out, f"refine {method} {box}")
         return {"method": method, "changed_px": int((out != lab).sum()), "undo_depth": depth, "applied": False, **info}
+
+    def labels_drag(self, template_id: str, piece: str, drags: list, radius: float = 20, only: list | None = None,
+                    note: str = "") -> dict:
+        """Drag a piece's border: drags [{from: [x, y], to: [x, y], radius?}] photo px, each moving the border within
+        its drag area (radius px round `from`, fading to the rim) - see pixels.drag. Saved with undo."""
+        pixels, t, d, photo, lab = self._pix(template_id)
+        if not isinstance(drags, list) or not drags:
+            raise AopError("drags: [{from: [x, y], to: [x, y], radius?}]")
+        with self._edit_lock(template_id):
+            out = lab
+            try:
+                for g in drags:
+                    out = pixels.drag(out, piece, g["from"], g["to"], float(g.get("radius", radius)), only)
+                # a drag leaves steps where its area ends: the seams it touched made smooth again
+                xs = [c for g in drags for c in (g["from"][0], g["to"][0])]
+                ys = [c for g in drags for c in (g["from"][1], g["to"][1])]
+                rr = max(float(g.get("radius", radius)) for g in drags) + 12
+                out = pixels.smooth_borders(out, [min(xs) - rr, min(ys) - rr, max(xs) + rr, max(ys) + rr])
+            except (KeyError, TypeError):
+                raise AopError("each drag: {from: [x, y], to: [x, y], radius?}")
+            except pixels.PixelError as exc:
+                raise AopError(str(exc))
+            depth = pixels.save_labels(d, out, note or f"drag {piece} x{len(drags)}")
+        return {"changed_px": int((out != lab).sum()), "undo_depth": depth, "applied": False}
 
     def labels_undo(self, template_id: str) -> dict:
         from fullprint import pixels
@@ -1075,11 +2292,19 @@ class Service:
     def labels_apply(self, template_id: str, publish: bool = True) -> dict:
         """Rebuild the pieces, meshes, seams and light from the edited labels.png (as PUT labels does)."""
         from fullprint.layers import to_colours
-        _, t, d, photo, lab = self._pix(template_id)
+        pixels, t, d, photo, lab = self._pix(template_id)
+        lines = self._lines(d, lab.shape)
+        if lines is not None:  # every seam between two pieces onto the stitches the image model traced
+            from fullprint import seamlines
+            snapped = seamlines.snap_all(lab, photo, lines)
+            if (snapped != lab).any():
+                with self._edit_lock(template_id):
+                    pixels.save_labels(d, snapped, "labels_apply: seams onto seamlines")
+                lab = snapped
         buf = io.BytesIO()
         Image.fromarray(to_colours(lab)).save(buf, "PNG")
         return self.put_labels(template_id, {"image": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(),
-                                             "publish": publish})
+                                             "publish": publish, "smoothSeams": True})
 
     # --- the automatic build ----------------------------------------------------------------------------------------------
     def auto_job(self, template_id: str, provider: str = "codex", review_rounds: int = 0, publish: bool = True,
@@ -1092,12 +2317,7 @@ class Service:
         if method not in ("paint", "outline"):
             raise AopError("method: paint or outline")
         if client is None:
-            from fullprint.ai import PROVIDERS, available, make_client
-            if provider not in PROVIDERS:
-                raise AopError(f"provider: one of {list(PROVIDERS)}")
-            if not available().get(provider):
-                raise AopError(f"provider {provider} is not set up on this server (API key / sign-in)")
-            client = make_client(provider)
+            client = self._ai_client(provider)
 
         def fn(job_id):
             from fullprint.auto import Auto
@@ -1169,7 +2389,7 @@ class Service:
         return out
 
     # --- jobs ---------------------------------------------------------------------------------------------------------------
-    def submit(self, kind: str, fn) -> dict:
+    def submit(self, kind: str, fn, own_thread: bool = False) -> dict:
         job_id = uuid.uuid4().hex[:16]
         job = {"id": job_id, "kind": kind, "status": "queued", "created": time.time(), "ms": None, "error": None,
                "result": None}
@@ -1191,7 +2411,17 @@ class Service:
                 job["status"], job["error"] = "failed", f"{type(exc).__name__}: {exc}"
             job["ms"] = round((time.perf_counter() - t0) * 1000, 1)
 
-        job["_future"] = self._pool.submit(run)
+        if own_thread:  # a long job that itself starts jobs (the agent run): off the pool, so they still get workers
+            from concurrent.futures import Future
+            fut = Future()
+
+            def go():
+                run()
+                fut.set_result(None)
+            threading.Thread(target=go, name=f"aop-{kind}", daemon=True).start()
+            job["_future"] = fut
+        else:
+            job["_future"] = self._pool.submit(run)
         return self.job(job_id)
 
     def job(self, job_id: str) -> dict:

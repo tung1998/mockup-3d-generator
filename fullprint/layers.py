@@ -32,7 +32,7 @@ NAMES = list(PALETTE)
 BLACK_MAX = 70      # a map pixel this dark is "not garment"
 MATCH_MAX = 110     # farther than this from every palette colour: unknown
 
-PAINT_PROMPT = """Turn this photo into a flat-colour SEGMENTATION MAP of the garment's sewn panels. Keep the exact same image size, framing, pose and every outline exactly where it is in the photo - this map will be laid over the original pixel for pixel.
+PAINT_PROMPT = """Turn this photo into a flat-colour SEGMENTATION MAP of the garment's sewn panels. Keep the exact same image size, framing, pose and every outline exactly where it is in the photo - this map will be laid over this photo pixel for pixel.
 Paint each visible panel of the garment as ONE solid flat colour, no shading, no texture, no outlines, no gradients:
 - front body panel: pure red #FF0000
 - back body panel (only where it is visible, e.g. inside the neckline): orange #FF8000

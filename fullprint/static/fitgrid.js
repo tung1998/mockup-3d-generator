@@ -9,11 +9,15 @@ window.AopFitGrid = (() => {
   const css = `
   .fg { display: flex; flex-direction: column; gap: 8px; height: 100%; }
   .fg-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
-  .fg-bar .sp { flex: 1; } .fg-bar .msg { font-size: 12px; opacity: .8; }
-  .fg-bar input[type=range] { width: 90px; vertical-align: middle; }
+  .fg-bar .sp { flex: 1; } .fg-bar .msg { font-size: 12px; opacity: .8; width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+  .fg-bar .info { cursor: help; opacity: .7; padding: 0 4px; }
+  .fg-bar input[type=range] { width: 140px; vertical-align: middle; }
   .fg-stage { position: relative; flex: 1; min-height: 420px; background: #2a2a2a; border-radius: 10px; overflow: hidden; }
   .fg-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
-  .fg-hint { position: absolute; left: 10px; bottom: 8px; color: #ddd; background: #0009; padding: 4px 8px; border-radius: 6px; font-size: 12px; pointer-events: none; }`;
+  .fg-seg { display: inline-flex; border-radius: 7px; overflow: hidden; border: 1px solid #0003; }
+  .fg-seg button { border: 0; border-radius: 0; margin: 0; }
+  .fg-seg button.on { background: #0a84ff; color: #fff; }
+`;
   let styled = false, tplCache = {};
 
   function open(host, o) {
@@ -21,54 +25,73 @@ window.AopFitGrid = (() => {
     if (!styled) { const s = document.createElement('style'); s.textContent = css; document.head.appendChild(s); styled = true; }
     host.innerHTML = `<div class="fg">
       <div class="fg-bar"><b>${o.title || o.piece}</b>
-        <label>Ô <select data-k="n"><option value="4x6">4×6</option><option value="6x8">6×8</option><option value="8x10">8×10</option><option value="10x14">10×14</option></select></label>
-        <label title="Độ trong của mảnh mockup phủ trên template">Mảnh mockup <input type="range" data-k="op" min="0" max="100" value="55"></label>
+        <span class="fg-seg"><button data-k="m-xf" title="Biến đổi cả template: kéo trong khung để dời, kéo ô vuông ở góc để co giãn (giữ tỉ lệ; Shift: tự do; Alt: quanh tâm), kéo nút tròn để xoay (Shift: bước 15°) · phím T">✥ Biến đổi</button><button data-k="m-warp" title="Uốn lưới: kéo từng điểm, các điểm quanh nó đi theo (Vùng kéo; Shift: chỉ một điểm) · phím W">⌇ Uốn lưới</button></span>
+        <label>Ô <select data-k="n"><option value="4x6">4×6</option><option value="6x8">6×8</option><option value="8x10">8×10</option><option value="10x14">10×14</option><option value="15x19">15×19</option></select></label>
+        <label title="Lớp mảnh phủ mờ lên template để so: mảnh in đánh số = ảnh lưới tham chiếu (Codex) cắt theo mảnh — số trên đó phải trùng số của template">Lớp mảnh <select data-k="layer"><option value="off">Tắt</option><option value="white">Mảnh trắng</option><option value="ref">Mảnh in đánh số</option></select></label>
+        <label title="Độ mờ của lớp mảnh">Độ hiện <input type="range" data-k="op" min="0" max="100" value="50"></label>
         <label title="Viền mảnh mockup (đỏ)"><input type="checkbox" data-k="edge" checked> Viền</label>
-        <label title="Kéo một điểm thì các điểm quanh nó đi theo trong bán kính này (số ô)">Vùng kéo <input type="range" data-k="rad" min="0" max="30" value="10"></label>
+        <label data-k="radl" title="Kéo một điểm thì các điểm quanh nó đi theo trong bán kính này (số ô)">Vùng kéo <input type="range" data-k="rad" min="0" max="160" value="50"></label>
+        <span data-k="lines" class="fg-seg"><button data-k="straight" title="Các điểm đã chọn nằm thẳng hàng giữa hai điểm đầu cuối của mỗi hàng / cột (giữ khoảng cách tương đối) · phím L">⟋ Thẳng hàng</button><button data-k="curve" title="Uốn các điểm đã chọn theo một đường cong mượt (hai đầu giữ nguyên, khử chỗ gãy khúc) · phím C">⌒ Uốn mượt</button></span>
         <button data-k="undo" title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button>
         <button data-k="auto" title="Đặt lưới về vị trí máy tự ghép">Máy tự ghép lại</button>
+        <button data-k="flat" title="Lưới phẳng: ô đều, giữ đúng tỉ lệ khung template, phủ kín mảnh mockup">Reset phẳng</button>
+        <span class="info" data-k="hint">ⓘ</span>
         <span class="sp"></span><span class="msg" data-k="msg"></span>
         <button data-k="save" class="primary">Lưu lưới</button></div>
-      <div class="fg-stage"><canvas></canvas><div class="fg-hint">Nền: mảnh template · trên: mảnh mockup (trong suốt) · kéo điểm lưới cho template khớp mảnh · lăn chuột: phóng to · kéo chỗ trống: di chuyển · Shift: chỉ một điểm</div></div></div>`;
+      <div class="fg-stage"><canvas></canvas></div></div>`;
     const q = k => host.querySelector(`[data-k="${k}"]`), cv = host.querySelector('canvas'), ctx = cv.getContext('2d');
     const say = m => q('msg').textContent = m;
-    let G = null, pts = [], tpl = null, piece = null, edge = null, hist = [], dirty = false, k = 1, ox = 0, oy = 0, drag = null, queued = false, alive = true;
+    let G = null, pts = [], tpl = null, piece = null, edge = null, box = null, space = false, hist = [], dirty = false, k = 1, ox = 0, oy = 0, drag = null, queued = false, alive = true, mode = 'xf', sel = -1, selAng = -Math.PI / 2, group = null;
 
     const off = [];
     const on = (t, ev, fn, opt) => { t.addEventListener(ev, fn, opt); off.push(() => t.removeEventListener(ev, fn, opt)); };
     host._fgOff = () => { alive = false; off.forEach(f => f()); off.length = 0; host._fgOff = null; };
 
-    async function loadTemplate(kind) {  // structure.jpg is the canvas at half size
+    async function loadTemplate(kind) {  // numbered.jpg is the canvas at half size
       if (!tplCache[kind]) tplCache[kind] = new Promise(async (res, rej) => {
         const im = new Image(); im.onload = () => res(im); im.onerror = rej;
-        im.src = await o.blobUrl(`/print-templates/${kind}/files/structure.jpg`);
+        im.src = await o.blobUrl(`/print-templates/${kind}/files/numbered.jpg`);  // the numbered squares (as the preview)
       });
       return tplCache[kind];
     }
+    let layerFile = null, refImg = null;
     async function loadPiece() {
       let files = []; try { files = await o.api('GET', `/templates/${o.templateId}/layers`); } catch (e) {}
       const f = files.includes(o.piece) ? o.piece : files.find(x => x.startsWith(o.piece) && /^[LR]?\d*$/.test(x.slice(o.piece.length)));
       if (!f) return null;
+      layerFile = f;
       return new Promise(async res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null);
         im.src = await o.blobUrl(`/templates/${o.templateId}/layers/${f}`); });
+    }
+    async function loadRef() {  // the reference picture (numbered squares, by the image model) cut to the piece
+      if (refImg !== null || !layerFile) return refImg;
+      refImg = await new Promise(async res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(false);
+        try { im.src = await o.blobUrl(`/templates/${o.templateId}/layers/${layerFile}?src=ref`); } catch (e) { res(false); } });
+      return refImg;
     }
     async function load(n) {
       say('đang tải…');
       const qs = n ? `?cols=${n[0]}&rows=${n[1]}` : '';
       G = await o.api('GET', `/templates/${o.templateId}/print-grid/${o.piece}${qs}`);
       if (!alive) return;
-      pts = G.points.map(p => p.slice()); hist = []; dirty = false;
+      pts = G.points.map(p => p.slice()); hist = []; dirty = false; sel = -1; group = null;
       q('n').value = `${G.cols}x${G.rows}`;
       if (![...q('n').options].some(x => x.value === q('n').value)) q('n').insertAdjacentHTML('beforeend', `<option value="${q('n').value}" selected>${G.cols}×${G.rows}</option>`);
       const [im, pc] = await Promise.all([loadTemplate(G.kind), piece ? piece : loadPiece()]);
       if (!alive) return;
-      if (pc && pc !== piece) edge = outline(pc);
+      if (pc && pc !== piece) { edge = outline(pc); box = alphaBox(pc); }
       piece = pc;
+      if (!q('layer').dataset.set) {  // first load: the numbered piece when there is a reference picture
+        q('layer').dataset.set = 1;
+        const ri = await loadRef(); if (!alive) return;
+        q('layer').value = ri ? 'ref' : 'white';
+        if (!ri) q('layer').querySelector('option[value="ref"]').disabled = true;
+      }
       // the piece's box of the template, at the structure picture's scale
       const sc = im.naturalWidth / G.canvas[0], [x, y, w, h] = G.crop;
       tpl = document.createElement('canvas'); tpl.width = Math.max(1, Math.round(w * sc)); tpl.height = Math.max(1, Math.round(h * sc));
       tpl.getContext('2d').drawImage(im, x * sc, y * sc, w * sc, h * sc, 0, 0, tpl.width, tpl.height);
-      fitView(); say(G.saved ? 'lưới đã lưu' : 'máy tự ghép (chưa lưu)'); draw();
+      fitView(); say(G.saved ? 'lưới đã lưu' : 'máy tự ghép (chưa lưu)'); drawNow();
     }
     function outline(im) {  // the piece's edge in red (alpha 50% crossed), drawn over everything
       const w = im.naturalWidth, h = im.naturalHeight, c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -82,6 +105,25 @@ window.AopFitGrid = (() => {
         }
       }
       x.clearRect(0, 0, w, h); x.putImageData(out, 0, 0); return c;
+    }
+    function alphaBox(im) {  // the piece's bounding box (photo px) from its alpha
+      const w = im.naturalWidth, h = im.naturalHeight, c = document.createElement('canvas'); c.width = w; c.height = h;
+      const x = c.getContext('2d'); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, w, h).data;
+      let x0 = w, y0 = h, x1 = -1, y1 = -1;
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (d[(j * w + i) * 4 + 3] >= 128) {
+        if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j;
+      }
+      return x1 < 0 ? null : [x0, y0, x1 + 1, y1 + 1];
+    }
+    function flatGrid() {  // an even lattice at the template box's own aspect, covering the piece's box, centred
+      let [x0, y0, x1, y1] = box || [Infinity, Infinity, -Infinity, -Infinity];
+      if (!box) for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      const s = Math.max((x1 - x0) / G.crop[2], (y1 - y0) / G.crop[3]), w = G.crop[2] * s, h = G.crop[3] * s;
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      x0 = cx - w / 2; x1 = cx + w / 2; y0 = cy - h / 2; y1 = cy + h / 2;
+      const out = [];
+      for (let j = 0; j <= G.rows; j++) for (let i = 0; i <= G.cols; i++) out.push([x0 + (x1 - x0) * i / G.cols, y0 + (y1 - y0) * j / G.rows]);
+      return out;
     }
     function fitView() {
       const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
@@ -116,8 +158,8 @@ window.AopFitGrid = (() => {
         const d00 = pts[idx(i, j)], d10 = pts[idx(i + 1, j)], d11 = pts[idx(i + 1, j + 1)], d01 = pts[idx(i, j + 1)];
         tri(s00, s10, s11, d00, d10, d11); tri(s00, s11, s01, d00, d11, d01);
       }
-      const op = q('op').value / 100;
-      if (piece && op > 0) { ctx.globalAlpha = op; ctx.drawImage(piece, 0, 0); ctx.globalAlpha = 1; }
+      const op = q('op').value / 100, lay = q('layer').value, over = lay === 'ref' ? refImg : lay === 'white' ? piece : null;
+      if (over && op > 0) { ctx.globalAlpha = op; ctx.drawImage(over, 0, 0); ctx.globalAlpha = 1; }
       if (edge && q('edge').checked) ctx.drawImage(edge, 0, 0);
       // the lattice
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -129,50 +171,334 @@ window.AopFitGrid = (() => {
         if (j < G.rows) { ctx.moveTo(...p); ctx.lineTo(...S(pts[idx(i, j + 1)])); }
       }
       ctx.stroke();
-      for (let n = 0; n < pts.length; n++) {
-        const [x, y] = S(pts[n]);
-        ctx.beginPath(); ctx.arc(x, y, drag && drag.n === n ? 6 : 4.5, 0, 7);
-        ctx.fillStyle = drag && drag.n === n ? '#ff3b30' : '#fff'; ctx.fill(); ctx.strokeStyle = '#0a84ff'; ctx.lineWidth = 2; ctx.stroke();
+      q('lines').style.display = mode === 'warp' && group ? '' : 'none';
+      if (mode === 'warp') {
+        const inG = group ? new Set(group) : null;
+        for (let n = 0; n < pts.length; n++) {
+          const [x, y] = S(pts[n]), on = (drag && drag.n === n) || n === sel, g = inG && inG.has(n);
+          ctx.beginPath(); ctx.arc(x, y, on || g ? 6 : 4.5, 0, 7);
+          ctx.fillStyle = on ? '#ff3b30' : g ? '#ff9f0a' : '#fff'; ctx.fill(); ctx.strokeStyle = '#0a84ff'; ctx.lineWidth = 2; ctx.stroke();
+        }
+        if (group) drawBox(handles(group));
+        if (drag && drag.marq) {  // the selection rectangle being dragged
+          const [x0, y0] = drag.a, [x1, y1] = drag.b;
+          ctx.fillStyle = 'rgba(255,159,10,.12)'; ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+          ctx.strokeStyle = '#ff9f0a'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+          ctx.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)); ctx.setLineDash([]);
+        }
+        if (sel >= 0) {  // the twirl handle: a bar out of the chosen node, its knob turns the nodes around it
+          const c = S(pts[sel]), kb = knob();
+          ctx.strokeStyle = '#ff9f0a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(...c); ctx.lineTo(...kb); ctx.stroke();
+          ctx.beginPath(); ctx.arc(...kb, 8, 0, 7); ctx.fillStyle = '#ff9f0a'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.stroke();
+          ctx.fillStyle = '#fff'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('↻', ...kb);
+        }
+        return;
       }
+      drawBox(handles());
+    }
+    function drawBox(H) {  // a transform box (turned with the grid), 8 scale handles, a rotate knob
+      ctx.strokeStyle = '#ff9f0a'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.beginPath();
+      [0, 1, 2, 3, 0].forEach((c, i) => { const p = H.pts[c].s; i ? ctx.lineTo(...p) : ctx.moveTo(...p); }); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(...H.pts[4].s); ctx.lineTo(...H.knob); ctx.stroke();
+      for (const h of H.pts) { ctx.fillStyle = '#fff'; ctx.fillRect(h.s[0] - 5, h.s[1] - 5, 10, 10); ctx.strokeRect(h.s[0] - 5, h.s[1] - 5, 10, 10); }
+      ctx.beginPath(); ctx.arc(...H.knob, 7, 0, 7); ctx.fillStyle = '#ff9f0a'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('↻', ...H.knob);
+    }
+    // --- transform helpers: the grid's own frame (its top row's direction), its box there, the handles on screen ---
+    function frame(ids) {  // ids: the nodes boxed (default all)
+      const a = pts[idx(0, 0)], b = pts[idx(G.cols, 0)], ang = Math.atan2(b[1] - a[1], b[0] - a[0]), c = Math.cos(ang), s = Math.sin(ang);
+      const L = p => [p[0] * c + p[1] * s, -p[0] * s + p[1] * c], W = u => [u[0] * c - u[1] * s, u[0] * s + u[1] * c];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of ids ? ids.map(n => pts[n]) : pts) { const [u, v] = L(p); x0 = Math.min(x0, u); y0 = Math.min(y0, v); x1 = Math.max(x1, u); y1 = Math.max(y1, v); }
+      return {ang, L, W, x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2};
+    }
+    const S = p => [p[0] * k + ox, p[1] * k + oy];
+    function handles(ids) {  // 0..3 corners (tl tr br bl), 4..7 edge middles (t r b l); hx, hy in -1 / 0 / 1
+      const F = frame(ids), hw = (F.x1 - F.x0) / 2, hh = (F.y1 - F.y0) / 2;
+      const spec = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [1, 0], [0, 1], [-1, 0]];
+      const out = spec.map(([hx, hy]) => { const w = F.W([F.cx + hx * hw, F.cy + hy * hh]); return {hx, hy, w, s: S(w)}; });
+      const up = F.W([0, -1]), t = out[4].s;
+      return {F, pts: out, knob: [t[0] + up[0] * 30, t[1] + up[1] * 30]};
+    }
+    function knob() { const c = S(pts[sel]); return [c[0] + Math.cos(selAng) * 48, c[1] + Math.sin(selAng) * 48]; }
+    function weights(best, rad) {  // the nodes around `best` follow with a smooth falloff over `rad` cells
+      const bi = best % (G.cols + 1), bj = Math.floor(best / (G.cols + 1));
+      return pts.map((_, n) => {
+        if (n === best) return 1; if (!rad) return 0;
+        const d = Math.hypot(n % (G.cols + 1) - bi, Math.floor(n / (G.cols + 1)) - bj);
+        return d >= rad + 1 ? 0 : 0.5 * (1 + Math.cos(Math.PI * d / (rad + 1)));
+      });
+    }
+    function groupWeights(ids, rad) {  // the group moves whole; the nodes around it follow, fading over `rad` cells
+      const C = G.cols + 1, g = ids.map(n => [n % C, Math.floor(n / C)]), inG = new Set(ids);
+      return pts.map((_, n) => {
+        if (inG.has(n)) return 1; if (!rad) return 0;
+        const i = n % C, j = Math.floor(n / C);
+        let d = Infinity; for (const [a, b] of g) d = Math.min(d, Math.hypot(i - a, j - b));
+        return d >= rad + 1 ? 0 : 0.5 * (1 + Math.cos(Math.PI * d / (rad + 1)));
+      });
+    }
+    function xfHit(mx, my, ids) {
+      const H = handles(ids);
+      if (Math.hypot(mx - H.knob[0], my - H.knob[1]) < 11) return {rot: true, H};
+      for (const h of H.pts) if (Math.abs(mx - h.s[0]) < 8 && Math.abs(my - h.s[1]) < 8) return {h, H};
+      const [u, v] = H.F.L([(mx - ox) / k, (my - oy) / k]);
+      if (u >= H.F.x0 && u <= H.F.x1 && v >= H.F.y0 && v <= H.F.y1) return {move: true, H};
+      return null;
+    }
+    function affine(fn) {  // every node through fn (photo px -> photo px), kept as one undo step
+      hist.push(pts.map(p => p.slice())); if (hist.length > 60) hist.shift();
+      pts = pts.map(fn); dirty = true; say('chưa lưu'); draw();
+    }
+    function setMode(m) {
+      mode = m; sel = -1; group = null; q('m-xf').classList.toggle('on', m === 'xf'); q('m-warp').classList.toggle('on', m === 'warp');
+      q('radl').style.display = m === 'warp' ? '' : 'none';
+      q('hint').title = ((m === 'xf'
+        ? 'Biến đổi: kéo trong khung cam = dời template · ô vuông góc = co giãn giữ tỉ lệ (Shift: tự do, Alt: quanh tâm) · ô vuông cạnh = giãn một chiều · nút tròn = xoay (Shift: 15°) · mũi tên: dời 1 px (Shift: 10)'
+        : 'Uốn lưới: kéo điểm = uốn (Shift: chỉ một điểm) · bấm một điểm rồi kéo nút tròn cam = xoáy · kéo chỗ trống = khoanh một nhóm điểm (Shift/⌘: thêm) · ⌘/Ctrl + bấm điểm = thêm/bỏ điểm khỏi nhóm, rồi kéo khung cam của nhóm để dời / co giãn / xoay cả nhóm, các điểm quanh nhóm đi theo mượt (Vùng kéo) · L: nhóm thẳng hàng · C: uốn mượt · Esc: bỏ chọn') +
+        ' · lăn chuột: phóng to · Space + kéo / chuột giữa: di chuyển khung nhìn · Ctrl+Z: hoàn tác').split(' · ').join('\n');
+      draw();
     }
     const toPhoto = ev => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left - ox) / k, (ev.clientY - r.top - oy) / k]; };
     on(cv, 'pointerdown', ev => {
       if (!G) return;
       const r = cv.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
-      let best = -1, bd = 12 * 12;
-      pts.forEach((p, n) => { const dx = p[0] * k + ox - mx, dy = p[1] * k + oy - my, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = n; } });
-      cv.setPointerCapture(ev.pointerId);
+      // left button: on a node (10 px) moves that node, elsewhere moves the whole template grid (the mockup piece
+      // stays); middle / right button or Space + drag pans the view
+      const pan = ev.button !== 0 || space;
+      if (mode === 'xf' && !pan) {
+        const hit = xfHit(mx, my);
+        ev.preventDefault(); cv.setPointerCapture(ev.pointerId);
+        if (!hit) { drag = {pan: true, x: mx, y: my, ox, oy}; cv.style.cursor = 'grabbing'; return; }
+        hist.push(pts.map(p => p.slice())); if (hist.length > 60) hist.shift();
+        drag = {xf: hit, start: toPhoto(ev), base: pts.map(p => p.slice()), F: hit.H.F};
+        return;
+      }
+      if (!pan && group) {  // the chosen group: its box moves / scales / turns it, the neighbours following
+        const hit = xfHit(mx, my, group);
+        if (hit) {
+          ev.preventDefault(); cv.setPointerCapture(ev.pointerId);
+          hist.push(pts.map(p => p.slice())); if (hist.length > 60) hist.shift();
+          drag = {xf: hit, start: toPhoto(ev), base: pts.map(p => p.slice()), F: hit.H.F, wts: groupWeights(group, q('rad').value / 10)};
+          return;
+        }
+      }
+      if (!pan && sel >= 0) {
+        const kb = knob();
+        if (Math.hypot(mx - kb[0], my - kb[1]) < 12) {  // twirl: turn the chosen node's neighbourhood around it
+          ev.preventDefault(); cv.setPointerCapture(ev.pointerId);
+          hist.push(pts.map(p => p.slice())); if (hist.length > 60) hist.shift();
+          const c = pts[sel], m0 = toPhoto(ev);
+          drag = {twirl: true, acc: 0, c: c.slice(), a0: Math.atan2(m0[1] - c[1], m0[0] - c[0]), ang0: selAng,
+                  base: pts.map(p => p.slice()), wts: weights(sel, q('rad').value / 10)};
+          return;
+        }
+      }
+      let best = -1, bd = 10 * 10;
+      if (!pan) pts.forEach((p, n) => { const dx = p[0] * k + ox - mx, dy = p[1] * k + oy - my, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = n; } });
+      ev.preventDefault(); cv.setPointerCapture(ev.pointerId);
+      const add = ev.shiftKey || ev.metaKey || ev.ctrlKey;  // Shift / Cmd (Ctrl): add to the group
+      if (!pan && best >= 0 && (ev.metaKey || ev.ctrlKey)) {  // Cmd/Ctrl + click a node: put it in / take it out of the group
+        const ids = group ? group.slice() : sel >= 0 ? [sel] : [], at = ids.indexOf(best);
+        if (at >= 0) ids.splice(at, 1); else ids.push(best);
+        group = ids.length >= 2 ? ids : null; sel = ids.length === 1 ? ids[0] : -1; selAng = -Math.PI / 2;
+        say(group ? `đã chọn ${group.length} điểm: kéo trong khung cam để dời, ô vuông để co giãn, nút tròn để xoay` : '');
+        draw(); return;
+      }
+      if (best < 0 && !pan) {  // drag a rectangle round the nodes to move together
+        const keep = add ? (group || (sel >= 0 ? [sel] : [])) : null;
+        sel = -1; group = keep && keep.length ? keep : null;
+        drag = {marq: true, a: [mx, my], b: [mx, my], add}; draw(); return;
+      }
+      if (group && !group.includes(best)) group = null;
       if (best < 0) { drag = {pan: true, x: mx, y: my, ox, oy}; cv.style.cursor = 'grabbing'; return; }
       hist.push(pts.map(p => p.slice())); if (hist.length > 60) hist.shift();
-      const rad = ev.shiftKey ? 0 : q('rad').value / 10, bi = best % (G.cols + 1), bj = Math.floor(best / (G.cols + 1));
-      const wts = pts.map((_, n) => {  // the neighbours follow, a smooth falloff over `rad` cells
-        if (n === best) return 1; if (!rad) return 0;
-        const d = Math.hypot(n % (G.cols + 1) - bi, Math.floor(n / (G.cols + 1)) - bj);
-        return d >= rad + 1 ? 0 : 0.5 * (1 + Math.cos(Math.PI * d / (rad + 1)));
-      });
+      if (sel !== best) { sel = best; selAng = -Math.PI / 2; }
+      const wts = weights(best, ev.shiftKey ? 0 : q('rad').value / 10);
       drag = {n: best, start: toPhoto(ev), base: pts.map(p => p.slice()), wts};
       draw();
     });
     on(cv, 'pointermove', ev => {
       if (!drag) return;
+      if (drag.marq) { const r = cv.getBoundingClientRect(); drag.b = [ev.clientX - r.left, ev.clientY - r.top]; draw(); return; }
       if (drag.pan) { const r = cv.getBoundingClientRect(); ox = drag.ox + ev.clientX - r.left - drag.x; oy = drag.oy + ev.clientY - r.top - drag.y; draw(); return; }
-      const [x, y] = toPhoto(ev), dx = x - drag.start[0], dy = y - drag.start[1];
+      const [x, y] = toPhoto(ev), st = drag.start || [x, y], dx = x - st[0], dy = y - st[1];
+      if (drag.all) { pts = drag.base.map(p => [p[0] + dx, p[1] + dy]); dirty = true; say('chưa lưu'); draw(); return; }
+      if (drag.xf) { xfMove(drag, [x, y], ev); return; }
+      if (drag.twirl) {
+        const now = Math.atan2(y - drag.c[1], x - drag.c[0]), dd = now - drag.a0;
+        drag.acc += Math.atan2(Math.sin(dd), Math.cos(dd)); drag.a0 = now;  // summed: past a half turn keeps going
+        let a = drag.acc;
+        if (ev.shiftKey) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
+        const C = drag.c;
+        pts = drag.base.map((p, n) => {
+          const t = a * drag.wts[n]; if (!t) return p;
+          const c = Math.cos(t), s = Math.sin(t), dx = p[0] - C[0], dy = p[1] - C[1];
+          return [C[0] + dx * c - dy * s, C[1] + dx * s + dy * c];
+        });
+        selAng = drag.ang0 + a; dirty = true; say(`xoáy ${Math.round(a * 180 / Math.PI)}° (chưa lưu)`); draw(); return;
+      }
       pts = drag.base.map((p, n) => drag.wts[n] ? [p[0] + dx * drag.wts[n], p[1] + dy * drag.wts[n]] : p);
       dirty = true; say('chưa lưu'); draw();
     });
-    const up = () => { if (drag && drag.pan) cv.style.cursor = ''; drag = null; draw(); };
+    function xfMove(d, m, ev) {
+      const F = d.F, hit = d.xf, C = F.W([F.cx, F.cy]), what = d.wts ? 'nhóm điểm' : 'template';
+      const apply = T => d.base.map((p, n) => {  // each node part way by its weight (a group's neighbours fade out)
+        const w = d.wts ? d.wts[n] : 1; if (!w) return p;
+        const t = T(p); return w === 1 ? t : [p[0] + (t[0] - p[0]) * w, p[1] + (t[1] - p[1]) * w];
+      });
+      if (hit.move) { const dx = m[0] - d.start[0], dy = m[1] - d.start[1]; pts = apply(p => [p[0] + dx, p[1] + dy]); say(`dời ${what} (chưa lưu)`); }
+      else if (hit.rot) {
+        let a = Math.atan2(m[1] - C[1], m[0] - C[0]) - Math.atan2(d.start[1] - C[1], d.start[0] - C[0]);
+        if (ev.shiftKey) { const tot = F.ang + a, snap = Math.round(tot / (Math.PI / 12)) * (Math.PI / 12); a = snap - F.ang; }
+        const c = Math.cos(a), s = Math.sin(a);
+        pts = apply(p => { const dx = p[0] - C[0], dy = p[1] - C[1]; return [C[0] + dx * c - dy * s, C[1] + dx * s + dy * c]; });
+        say(`xoay ${Math.round((F.ang + a) * 180 / Math.PI)}° (chưa lưu)`);
+      } else {
+        const {hx, hy} = hit.h, hw = (F.x1 - F.x0) / 2, hh = (F.y1 - F.y0) / 2;
+        const A = ev.altKey ? [F.cx, F.cy] : [F.cx - hx * hw, F.cy - hy * hh];  // the fixed point (local frame)
+        const Hl = [F.cx + hx * hw, F.cy + hy * hh], Ml = F.L(m);
+        let sx = hx ? (Ml[0] - A[0]) / ((Hl[0] - A[0]) || 1) : 1, sy = hy ? (Ml[1] - A[1]) / ((Hl[1] - A[1]) || 1) : 1;
+        const corner = hx && hy;
+        if (corner && !ev.shiftKey) sx = sy = Math.abs(sx - 1) > Math.abs(sy - 1) ? sx : sy;  // keep the template's ratio
+        else if (!corner && ev.shiftKey) { if (hx) sy = sx; else sx = sy; }
+        sx = Math.sign(sx || 1) * Math.max(0.02, Math.abs(sx)); sy = Math.sign(sy || 1) * Math.max(0.02, Math.abs(sy));
+        pts = apply(p => { const u = F.L(p); return F.W([A[0] + (u[0] - A[0]) * sx, A[1] + (u[1] - A[1]) * sy]); });
+        say(corner && !ev.shiftKey ? `tỉ lệ ${Math.round(sx * 100)}% (chưa lưu)` : `ngang ${Math.round(sx * 100)}% · dọc ${Math.round(sy * 100)}% (chưa lưu)`);
+      }
+      dirty = true; draw();
+    }
+    on(cv, 'pointermove', ev => {  // the cursor tells what a drag would do
+      if (drag || !G || space || (mode !== 'xf' && !group)) return;
+      const r = cv.getBoundingClientRect(), hit = xfHit(ev.clientX - r.left, ev.clientY - r.top, mode === 'xf' ? undefined : group);
+      cv.style.cursor = !hit ? '' : hit.rot ? 'alias' : hit.move ? 'move' : (hit.h.hx && hit.h.hy) ? ((hit.h.hx === hit.h.hy) ? 'nwse-resize' : 'nesw-resize') : hit.h.hx ? 'ew-resize' : 'ns-resize';
+    });
+    const up = () => {
+      if (drag && drag.marq) {  // the nodes inside the rectangle become the group
+        const [x0, x1] = [drag.a[0], drag.b[0]].sort((a, b) => a - b), [y0, y1] = [drag.a[1], drag.b[1]].sort((a, b) => a - b);
+        const got = [];
+        if (x1 - x0 > 3 || y1 - y0 > 3) pts.forEach((p, n) => { const [x, y] = S(p); if (x >= x0 && x <= x1 && y >= y0 && y <= y1) got.push(n); });
+        const all = [...new Set([...(drag.add && group ? group : []), ...got])];
+        group = all.length >= 2 ? all : null;
+        say(group ? `đã chọn ${group.length} điểm: kéo trong khung cam để dời, ô vuông để co giãn, nút tròn để xoay` : '');
+      }
+      if (drag && (drag.pan || drag.all || drag.xf)) cv.style.cursor = ''; drag = null; draw(); };
     on(cv, 'pointerup', up); on(cv, 'pointercancel', up);
     on(cv, 'wheel', ev => {
       ev.preventDefault();
       const r = cv.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top, f = Math.exp(-ev.deltaY * 0.0015);
       ox = mx - (mx - ox) * f; oy = my - (my - oy) * f; k *= f; draw();
     }, {passive: false});
-    on(window, 'resize', () => { const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1; cv.width = r.width * dpr; cv.height = r.height * dpr; draw(); });
+    // the canvas's pixels follow its box whenever the box changes (not only the window: the bar wrapping, a panel
+    // opening) - else the picture is stretched by CSS while the pointer is read in the new box, and clicks miss
+    const resync = () => { const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1,
+      w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; drawNow(); } };  // at once: resizing clears it, a frame late flickers
+    on(window, 'resize', resync);
+    const ro = new ResizeObserver(resync); ro.observe(cv); off.push(() => ro.disconnect());
+    on(cv, 'contextmenu', ev => ev.preventDefault());
+    // Space held: drag pans the view. Taken in the capture phase so a focused button (just clicked) or slider does
+    // not swallow it (a button would click again); only typing in a text field keeps it.
+    const typing = () => { const a = document.activeElement; return a && (a.tagName === 'TEXTAREA' || a.isContentEditable ||
+      (a.tagName === 'INPUT' && !/^(range|checkbox|button|radio)$/.test(a.type))); };
+    on(window, 'keyup', ev => { if (ev.code === 'Space' && space) { space = false; ev.preventDefault(); if (!drag) cv.style.cursor = ''; } }, true);
+    on(window, 'keydown', ev => {
+      if (ev.code !== 'Space' || !host.isConnected || typing()) return;
+      ev.preventDefault(); ev.stopPropagation();
+      if (!space) { space = true; if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); if (!drag) cv.style.cursor = 'grab'; }
+    }, true);
+    on(window, 'blur', () => { space = false; });
     on(window, 'keydown', ev => { if ((ev.ctrlKey || ev.metaKey) && ev.key === 'z' && host.isConnected) { ev.preventDefault(); undo(); } });
+    on(window, 'keydown', ev => {
+      if (!host.isConnected || !G || typing() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key === 'Escape') { group = null; sel = -1; draw(); return; }
+      if (ev.key === 't' || ev.key === 'T') { setMode('xf'); return; }
+      if (ev.key === 'w' || ev.key === 'W') { setMode('warp'); return; }
+      if (ev.key === 'l' || ev.key === 'L') { lineTool('straight'); return; }
+      if (ev.key === 'c' || ev.key === 'C') { lineTool('curve'); return; }
+      const mv = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[ev.key];
+      if (!mv || /SELECT/.test(document.activeElement?.tagName || '')) return;
+      ev.preventDefault();
+      const st = (ev.shiftKey ? 10 : 1) / k;  // screen px
+      affine(p => [p[0] + mv[0] * st, p[1] + mv[1] * st]);
+    });
+    // --- line tools on the chosen group: each row (and column) run of >= 3 chosen nodes laid straight between its two
+    // ends, or on a smooth curve through them (ends kept); the nodes around the group follow, fading over `Vùng kéo` ---
+    function groupLines(ids) {
+      const C = G.cols + 1, inG = new Set(ids), out = [];
+      const runs = (fixed, n, at) => {  // consecutive chosen nodes along one row / column
+        let cur = [];
+        for (let t = 0; t <= n; t++) { const id = at(fixed, t); if (inG.has(id)) cur.push(id); else { if (cur.length >= 3) out.push(cur); cur = []; } }
+        if (cur.length >= 3) out.push(cur);
+      };
+      const rows = new Set(ids.map(n => Math.floor(n / C))), cols = new Set(ids.map(n => n % C));
+      for (const j of rows) runs(j, G.cols, (j, i) => idx(i, j));
+      const byRow = out.length;
+      for (const i of cols) runs(i, G.rows, (i, j) => idx(i, j));
+      // a single row picked: its columns are 1 long; a block: both ways (rows first)
+      return {lines: out, byRow};
+    }
+    function arcT(P) {
+      const t = [0]; for (let m = 1; m < P.length; m++) t.push(t[m - 1] + Math.hypot(P[m][0] - P[m - 1][0], P[m][1] - P[m - 1][1]));
+      const L = t[t.length - 1] || 1; return t.map(v => v / L);
+    }
+    function layLine(P, how) {  // new points for one run (ends kept)
+      const n = P.length, A = P[0], B = P[n - 1], t = arcT(P);
+      const chord = u => [A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u];
+      if (how === 'straight') return t.map(chord);
+      // smooth: p(t) = chord(t) + t(1-t)(a + b t [+ c t^2]), least squares through the inner points
+      const deg = n <= 4 ? 1 : n <= 7 ? 2 : 3, M = [], R = [[], []];
+      for (let m = 1; m < n - 1; m++) {
+        const u = t[m], w = u * (1 - u), row = []; for (let d = 0; d < deg; d++) row.push(w * u ** d);
+        const c = chord(u); M.push(row); R[0].push(P[m][0] - c[0]); R[1].push(P[m][1] - c[1]);
+      }
+      const solve = r => {  // normal equations, tiny ridge so a short run stays sane
+        const N = Array.from({length: deg}, (_, a) => Array.from({length: deg}, (_, b) => M.reduce((s, row) => s + row[a] * row[b], 0) + (a === b ? 1e-6 : 0)));
+        const y = Array.from({length: deg}, (_, a) => M.reduce((s, row, m) => s + row[a] * r[m], 0));
+        for (let a = 0; a < deg; a++) {  // Gauss
+          let piv = a; for (let b = a + 1; b < deg; b++) if (Math.abs(N[b][a]) > Math.abs(N[piv][a])) piv = b;
+          [N[a], N[piv]] = [N[piv], N[a]]; [y[a], y[piv]] = [y[piv], y[a]];
+          for (let b = a + 1; b < deg; b++) { const f = N[b][a] / (N[a][a] || 1e-12); for (let c = a; c < deg; c++) N[b][c] -= f * N[a][c]; y[b] -= f * y[a]; }
+        }
+        const x = Array(deg).fill(0);
+        for (let a = deg - 1; a >= 0; a--) { let v = y[a]; for (let c = a + 1; c < deg; c++) v -= N[a][c] * x[c]; x[a] = v / (N[a][a] || 1e-12); }
+        return x;
+      };
+      const cx = solve(R[0]), cy = solve(R[1]);
+      // even spacing along the new curve keeps the cells from bunching: sample it finely, place the nodes by arc length
+      const f = u => { const c = chord(u), w = u * (1 - u); let dx = 0, dy = 0; for (let d = 0; d < deg; d++) { dx += cx[d] * u ** d; dy += cy[d] * u ** d; } return [c[0] + w * dx, c[1] + w * dy]; };
+      const S = 200, Q = Array.from({length: S + 1}, (_, m) => f(m / S)), qt = arcT(Q);
+      return t.map(u => { let m = 1; while (m < S && qt[m] < u) m++; const a = qt[m - 1], b = qt[m], r = b > a ? (u - a) / (b - a) : 0;
+        return [Q[m - 1][0] + (Q[m][0] - Q[m - 1][0]) * r, Q[m - 1][1] + (Q[m][1] - Q[m - 1][1]) * r]; });
+    }
+    function lineTool(how) {
+      if (mode !== 'warp' || !group) { say('chọn một nhóm điểm trước (Uốn lưới, kéo khung quanh các điểm)'); return; }
+      const {lines} = groupLines(group);
+      if (!lines.length) { say('cần ít nhất 3 điểm liền nhau trên một hàng hoặc cột'); return; }
+      const before = pts.map(p => p.slice()), now = pts.map(p => p.slice());
+      for (const ids of lines) { const np = layLine(ids.map(n => now[n]), how); ids.forEach((n, m) => { now[n] = np[m]; }); }
+      // the neighbours follow: each takes the shift of its nearest chosen node, fading over the drag radius
+      const C = G.cols + 1, rad = q('rad').value / 10, g = group.map(n => [n % C, Math.floor(n / C), n]), inG = new Set(group);
+      hist.push(before); if (hist.length > 60) hist.shift();
+      pts = now.map((p, n) => {
+        if (inG.has(n) || !rad) return inG.has(n) ? p : before[n];
+        const i = n % C, j = Math.floor(n / C); let d = Infinity, near = -1;
+        for (const [a, b, id] of g) { const e = Math.hypot(i - a, j - b); if (e < d) { d = e; near = id; } }
+        if (d >= rad + 1) return before[n];
+        const w = 0.5 * (1 + Math.cos(Math.PI * d / (rad + 1)));
+        return [before[n][0] + (now[near][0] - before[near][0]) * w, before[n][1] + (now[near][1] - before[near][1]) * w];
+      });
+      dirty = true; say(`${how === 'straight' ? 'thẳng hàng' : 'uốn mượt'} ${lines.length} đường (chưa lưu)`); draw();
+    }
+    q('straight').onclick = () => lineTool('straight'); q('curve').onclick = () => lineTool('curve');
     function undo() { if (!hist.length) return; pts = hist.pop(); dirty = true; say('chưa lưu'); draw(); }
     q('undo').onclick = undo;
+    q('m-xf').onclick = () => setMode('xf'); q('m-warp').onclick = () => setMode('warp');
+    setMode('xf');
     q('op').oninput = draw; q('edge').onchange = draw;
+    q('layer').onchange = async () => { if (q('layer').value === 'ref') await loadRef(); draw(); };
     q('auto').onclick = () => { if (!G) return; hist.push(pts.map(p => p.slice())); pts = G.auto.map(p => p.slice()); dirty = true; say('máy tự ghép (chưa lưu)'); draw(); };
+    q('flat').onclick = () => { if (!G) return; hist.push(pts.map(p => p.slice())); pts = flatGrid(); dirty = true; say('lưới phẳng (chưa lưu)'); draw(); };
     q('n').onchange = () => {
       if (dirty && !confirm('Đổi số ô sẽ bỏ các chỉnh chưa lưu. Tiếp tục?')) { q('n').value = `${G.cols}x${G.rows}`; return; }
       load(q('n').value.split('x').map(Number)).catch(e => say(e.message));

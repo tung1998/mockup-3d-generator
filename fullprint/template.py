@@ -190,8 +190,8 @@ class PrintGrid(BaseModel):
     node's photo px, row by row. Dragged until the template sits on the garment; every design follows it."""
     model_config = ConfigDict(extra="forbid")
     kind: str
-    cols: int = Field(ge=1, le=40)
-    rows: int = Field(ge=1, le=40)
+    cols: int = Field(ge=1, le=80)
+    rows: int = Field(ge=1, le=80)
     points: list[Point]
 
     @model_validator(mode="after")
@@ -215,6 +215,15 @@ class Layer(BaseModel):
     grain: float = 0.0                # degrees, 0 = the flat piece's vertical
     blocks: dict[str, Block] = {}     # size -> pattern block
     printGrid: PrintGrid | None = None  # step 3: the print template fitted on this piece (None: the machine's fit)
+    visibleSpan: tuple[float, float] | None = None  # sleeve: the part of the flat piece the photo shows (lo, hi
+    #                                  fractions of its width; 0.5 = its centre line, the arm's outer line); None: default
+
+    @field_validator("visibleSpan")
+    @classmethod
+    def _span(cls, v):
+        if v is not None and not (0 <= v[0] < v[1] <= 1):
+            raise ValueError("visibleSpan: 0 <= lo < hi <= 1")
+        return v
 
     @model_validator(mode="after")
     def _needs(self):

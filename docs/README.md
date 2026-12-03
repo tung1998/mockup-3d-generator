@@ -19,10 +19,11 @@ Code: `fullprint/`. Tests: `tests/test_aop.py` (phase 1) and `tests/test_aop_edi
 ## Automatic build (photo in, template out)
 
 **Default method `paint` (since 2026-11-30)**: normalize (the image model makes the garment white) → paint (it
-repaints the ORIGINAL photo as a flat-colour panel map: painted on the white one, sleeves and cuffs came out 15-20 px
-off, the white garment being moved by the image model) → layers → pieces → seams → light → publish. The template
-renders on the **photo as uploaded** (its real outline, hands and backdrop: the image model's white garment can be
-up to 10 px slimmer). The outline is GrabCut on the original in a ±24 px band around the map, smoothed (σ 2) and
+repaints the **white** photo as a flat-colour panel map) → layers → pieces → seams → light → publish. After step 1
+the white photo is the template and the only truth (the person, 2026-12-03): the map is painted, fitted, checked and
+fixed on it and the mockup renders on it; `original.png` only serves step 1's alignment check (the image model draws
+the white garment 10-20 px wider at shoulders / sleeves, and that cloth belongs to the pieces). The outline is
+GrabCut on the white photo in a ±24 px band around the map, smoothed (σ 2) and
 grown 1 px; then every border (garment / wall, garment / hand, panel / panel) is snapped onto the photo's
 edges (`layers.snap_labels`, a multi-label guided filter, 12 → 6 → 3 px). Variants are built (~2 s each, no AI) and the one `fullprint/quality.py` scores best is kept
 (another must beat the plain one by 2 points). Light = the white photo's folds × the photo's own fine texture

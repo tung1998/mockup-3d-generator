@@ -10,7 +10,9 @@ FIELDS = ("input", "output", "thinking", "image_output")
 
 
 def load_prices(path: Path = PRICES_PATH) -> dict:
-    data = json.loads(Path(path).read_text())
+    """No price file (not carried over from mockup-generate): no model has a price, costs show as unknown."""
+    data = json.loads(Path(path).read_text()) if Path(path).is_file() else {"models": {}, "usd_vnd": 25000}
+    data.setdefault("models", {})
     if os.environ.get("MOCKGEN_USD_VND"):
         data["usd_vnd"] = float(os.environ["MOCKGEN_USD_VND"])
     return data

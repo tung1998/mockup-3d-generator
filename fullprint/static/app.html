@@ -58,6 +58,28 @@
     border: 1px dashed var(--line-2); border-radius: var(--r-2); color: var(--dim); font-size: var(--fs-sm); }
   .checker { background: repeating-conic-gradient(#2e2e2e 0 25%, #232323 0 50%) 0 0/16px 16px; }
   .pair { display: flex; gap: 14px; } .pair figure { flex: 1; margin: 0; min-width: 0; }
+  /* a step's score: a small pill floating at the top right (the playground keeps the whole height), details in a popup */
+  .scdock { position: fixed; top: 10px; right: 16px; z-index: 900; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .scorebox { display: flex; gap: 6px; align-items: center; padding: 5px 8px; border-radius: 999px; background: var(--panel);
+    border: 1px solid var(--line-2); box-shadow: 0 4px 14px #0006; font-size: 12.5px; cursor: pointer; }
+  .scorebox .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .scpop { position: fixed; inset: 0; z-index: 1000; background: #0008; display: flex; align-items: flex-start; justify-content: flex-end; padding: 52px 16px; }
+  .scpop > div { width: min(560px, 94vw); max-height: calc(100vh - 80px); overflow: auto; }
+  .sc { display: inline-block; min-width: 34px; text-align: center; font-weight: 700; border-radius: 6px; padding: 1px 6px; color: #fff; }
+  .sc-ok { background: #1f9d55; } .sc-mid { background: #d69e2e; } .sc-bad { background: #e53e3e; } .sc-na { background: #999; }
+  .scpieces { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  .scissues { margin: 4px 0 0 18px; font-size: 12.5px; }
+  .thumbs { display: flex; gap: 12px; flex-wrap: wrap; } .thumbs figure { margin: 0; width: 170px; }
+  .thumbs img { width: 170px; height: 170px; object-fit: contain; border: 1px solid var(--line);
+    border-radius: var(--r-2); cursor: zoom-in; display: block; }
+  .thumbs img:not(.checker):not([style*=background]) { background: #fff; }
+  .lbox img.checker-bg { background: repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0 / 20px 20px; }
+  .thumbs img:hover, .pair img:hover, #prev img:hover { outline: 2px solid var(--accent, #6aa0ff); }
+  .pair img, #prev img { cursor: zoom-in; }
+  .lbox { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.85); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px; cursor: zoom-out; }
+  .lbox img { max-width: 94vw; max-height: 86vh; object-fit: contain; background: #fff; border-radius: 6px; }
+  .lbox .cap { color: #ddd; font-size: 13px; }
   .pair img { width: 100%; border-radius: var(--r-2); display: block; border: 1px solid var(--line); }
   figcaption { font-size: var(--fs-sm); color: var(--dim); margin-bottom: 6px; display: flex; justify-content: space-between; gap: 8px; }
   .links a { margin-right: 12px; }
@@ -80,7 +102,33 @@
   #drop:hover, #drop:focus-visible, #drop.over { border-color: var(--acc); background: #1f2b3d; }
   #drop b { font-size: var(--fs-lg); }
   /* detail page: the left column is the build (its steps, a live preview), the right the step's playground */
-  #detailPage { display: grid; grid-template-columns: 320px 1fr; height: 100vh; }
+  #detailPage { display: grid; grid-template-columns: 320px 1fr 360px; height: 100vh; }
+  #detailPage.nochat { grid-template-columns: 320px 1fr; } #detailPage.nochat #chat { display: none; }
+  /* the chat: ask the agent for a fix in words, circle spots on the photo */
+  #chat { grid-column: 3; grid-row: 1; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  #chat header { display: flex; gap: 6px; align-items: center; padding: 10px 12px; background: var(--bar); border-bottom: 1px solid var(--line); }
+  #chat header b { flex: 1; } #chat header button { height: 26px; padding: 0 8px; }
+  #chatLog { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .cm { padding: 8px 10px; border-radius: var(--r-3); font-size: var(--fs-sm); line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+  .cm.user { align-self: flex-end; max-width: 88%; background: var(--sel); color: #fff; }
+  .cm.agent { align-self: stretch; background: var(--bg); border: 1px solid var(--line); }
+  .cm.agent.failed { border-color: var(--err); } .cm .meta { font-size: var(--fs-xs); color: var(--dim); margin-top: 4px; white-space: normal; }
+  .cm .tools { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; white-space: normal; }
+  .cm .tools span { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--ctl); color: var(--txt-2); }
+  .cm code { font-family: var(--mono); font-size: 12px; background: var(--ctl); padding: 0 3px; border-radius: 3px; }
+  #chatMarks { display: flex; flex-direction: column; gap: 4px; padding: 0 12px; }
+  #chatMarks .mk { display: flex; gap: 6px; align-items: center; font-size: var(--fs-sm); }
+  #chatMarks .mk input { flex: 1; min-width: 0; background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-1); height: 26px; color: var(--txt); padding: 0 6px; }
+  .chatIn { padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); }
+  .chatIn textarea { resize: vertical; min-height: 64px; max-height: 40vh; background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-2); color: var(--txt);
+    padding: 6px 8px; font: inherit; }
+  .chatIn .row { display: flex; gap: 6px; align-items: center; } .chatIn .row .sp { flex: 1; }
+  body:has(#detailPage:not([hidden]):not(.nochat)) .scdock { right: 376px; }  /* the score badge stays over the step, not the chat */
+  #chatOpen { position: fixed; right: 14px; bottom: 14px; z-index: 50; }
+  /* circling spots: the white photo full screen, wheel = zoom, Space / right button = move, drag = a circle */
+  .mkbox { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.9); display: flex; flex-direction: column; }
+  .mkbox .bar { display: flex; gap: 10px; align-items: center; padding: 8px 14px; color: #ddd; font-size: 13px; background: var(--bar); }
+  .mkbox canvas { flex: 1; min-height: 0; width: 100%; cursor: crosshair; display: block; }
   #side { grid-column: 1; grid-row: 1; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column;
     overflow: auto; min-height: 0; }
   #side .top { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; background: var(--bar); border-bottom: 1px solid var(--line); }
@@ -120,7 +168,8 @@
   .inspector { display: flex; flex-direction: column; gap: 8px; }
   .sw { display: flex; flex-wrap: wrap; gap: 6px; }
   .sw img { width: 50px; height: 50px; object-fit: cover; border-radius: var(--r-2); border: 2px solid transparent; cursor: grab; }
-  .sw img:hover { border-color: var(--acc); }
+  .sw img:hover { border-color: var(--acc); } .sw img.on { border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc); }
+  .sw img { cursor: pointer; }
   .ctl { display: grid; grid-template-columns: 52px 1fr 48px; gap: 6px 8px; align-items: center; font-size: var(--fs-sm); color: var(--txt-2); }
   .ctl > span:nth-child(3n) { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
   /* slot for tool panels that sit under the design (the warp grid editor goes here): it stays hidden while empty */
@@ -150,6 +199,69 @@
   .libs .d .n { font-size: var(--fs-sm); padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--txt-2); }
   .libs .d .x { position: absolute; top: 4px; right: 4px; height: 22px; width: 22px; padding: 0; background: #000a; border-color: transparent; display: none; }
   .libs .d:hover .x { display: inline-flex; }
+  /* step 4: a workbench like step 2's pixel editor (options bar, left panels, zoom / pan canvas, status bar) */
+  .ws4 { display: grid; grid-template: "opt opt" 36px "side canvas" 1fr "status status" 24px / 240px 1fr; height: calc(100vh - 80px); min-height: 520px;
+    border: 1px solid var(--line); border-radius: var(--r-2); overflow: hidden; background: var(--panel); font-size: var(--fs-sm); }
+  .w4opts { grid-area: opt; display: flex; align-items: center; padding: 0 8px; background: var(--bar); border-bottom: 1px solid var(--line); overflow-x: auto; white-space: nowrap; }
+  .w4opts .grp { display: flex; gap: 6px; align-items: center; padding: 0 12px; border-right: 1px solid var(--line-2); height: 24px; }
+  .w4opts .grp:last-child { border-right: 0; }
+  .ws4 .seg button { border-radius: 0; } .ws4 .seg button:first-child { border-radius: var(--r-1) 0 0 var(--r-1); }
+  .ws4 .seg button:last-child { border-radius: 0 var(--r-1) var(--r-1) 0; } .ws4 .seg button + button { border-left: 0; }
+  .ws4 .seg button.on { background: var(--acc-btn); border-color: var(--acc-btn); color: #fff; }
+  .w4side { grid-area: side; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); }
+  .w4panels { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .ws4 .pnl { border-bottom: 1px solid var(--line); } .ws4 .pnl.grow { flex: 1 0 auto; }
+  .ws4 .pnl h3 { margin: 0; padding: 7px 10px; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); }
+  .ws4 .pnl .body { padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+  .ws4 .pnl .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .w4list { display: flex; flex-direction: column; }
+  .w4row { display: flex; align-items: center; gap: 8px; padding: 5px 10px; cursor: pointer; color: var(--txt); border-top: 1px solid transparent; text-decoration: none; }
+  .w4row:hover { background: var(--ctl); text-decoration: none; } .w4row.on { background: var(--sel); color: #fff; }
+  .w4row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .w4row .th2 { width: 64px; height: 32px; object-fit: cover; border-radius: var(--r-1); background: #181818; flex: none; border: 1px solid var(--line-2); }
+  .w4row.add { color: var(--link); } .w4row.add .th2 { display: flex; align-items: center; justify-content: center; font-size: 18px; border-style: dashed; background: none; }
+  .w4row .th { width: 34px; height: 34px; border-radius: var(--r-1); display: flex; align-items: center; justify-content: center; flex: none; overflow: hidden; }
+  .w4row .th img { max-width: 100%; max-height: 100%; }
+  .w4row .des { width: 20px; height: 20px; border-radius: 50%; background: center / cover; border: 1px solid var(--line-2); flex: none; }
+  .ws4 .sw img { width: 44px; height: 44px; }
+  .w4wrap { grid-area: canvas; position: relative; overflow: hidden; background: #2b2b2b; cursor: grab; touch-action: none; }
+  .w4wrap.drag { cursor: grabbing; }
+  .w4img { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 4px 24px #0009; }
+  .w4img img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none; -webkit-user-drag: none; pointer-events: none; }
+  .w4mock { position: absolute; inset: 0; }
+  .w4wrap[data-view="mock"] #w4orig, .w4wrap[data-view="orig"] .w4mock { visibility: hidden; }
+  .w4cut { position: absolute; top: 0; bottom: 0; width: 0; display: none; }
+  .w4wrap[data-view="cmp"] .w4cut { display: block; }
+  .w4cut::before { content: ''; position: absolute; top: 0; bottom: 0; left: -12px; width: 24px; cursor: ew-resize; }
+  .w4cut i { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #fff; box-shadow: 0 0 6px #000a; pointer-events: none; }
+  .w4msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--txt-2); pointer-events: none; }
+  .w4msg:empty { display: none; }
+  .w4status { grid-area: status; display: flex; align-items: center; gap: 12px; padding: 0 10px; background: var(--bar); border-top: 1px solid var(--line); color: var(--dim); font-size: var(--fs-xs); }
+  /* the setup page */
+  #setupPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 1100px; }
+  #setupPage header { display: flex; gap: 12px; align-items: center; } #setupPage h2 { margin: 0; font-size: 18px; }
+  .su { display: flex; flex-direction: column; gap: 14px; } .su h3 { margin: 0; font-size: var(--fs-lg); }
+  .su .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .su input:not([type=checkbox]), .su select { background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-1); height: var(--h-ctl); color: var(--txt); padding: 0 6px; font: inherit; }
+  .su code { font-family: var(--mono); font-size: var(--fs-sm); color: var(--txt); }
+  .okv { color: var(--ok); } .errv { color: var(--err); }
+  #agentBox { margin-bottom: 4px; }
+  /* the design manager */
+  .dmws { height: calc(100vh - 120px); }
+  .dmws .w4opts input[type=text], .dmws .w4opts input:not([type]) { background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-1); height: var(--h-ctl); padding: 0 6px; color: var(--txt); font: inherit; }
+  .dmws .w4opts label { display: inline-flex; gap: 5px; align-items: center; color: var(--txt-2); cursor: pointer; }
+  .dmws .w4row.sub { padding-left: 22px; } .dmws .w4row.over { outline: 2px dashed var(--ok); outline-offset: -2px; }
+  .dmws .w4row .th2.tpl { background: #181818 center / cover no-repeat; display: block; }
+  .dmws .w4row button { height: 22px; padding: 0 7px; font-size: var(--fs-xs); }
+  .dmws .w4row .x { background: none; border-color: transparent; color: var(--dim); visibility: hidden; } .dmws .w4row:hover .x { visibility: visible; }
+  .dmws .pnl input[type=range] { flex: 1; min-width: 0; accent-color: var(--acc); } .dmws .pnl input[type=number] { width: 54px; background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-1); height: var(--h-ctl); color: var(--txt); padding: 0 4px; }
+  .dmws #dmCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .dmws .w4msg { font-size: var(--fs-lg); color: #fff; text-shadow: 0 1px 4px #000; }
+  .w4status { white-space: nowrap; overflow: hidden; }
+  #designsPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; }
+  #designsPage header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  #designsPage h2 { margin: 0; font-size: 18px; }
+  #dmOut .d { width: 200px; cursor: pointer; } #dmOut .d img { aspect-ratio: 3 / 4; object-fit: contain; }
 </style>
 <script src="static/warp.js"></script>
 <script src="static/fitgrid.js"></script>
@@ -157,6 +269,8 @@
 <body>
 <div id="listPage">
   <header><h1>Mockup in toàn thân</h1><span class="small">mỗi ảnh áo là một mẫu: AI tách áo thành từng lớp để thiết kế lên</span>
+    <a href="#/designs" style="margin-left:16px">🎨 Quản lý design</a>
+    <a href="#/setup" style="margin-left:12px">⚙ Cài đặt</a>
     <span style="margin-left:auto" id="cfgbox">
       Mã đăng nhập <input id="token" size="12" placeholder="(chạy riêng: bỏ trống)">
       AI <select id="provider"><option>codex</option><option>gemini</option><option>openai</option></select>
@@ -166,8 +280,23 @@
       <input type="file" id="file" accept="image/*" hidden></div>
   </div>
 </div>
+<div id="designsPage" hidden></div>
+<div id="setupPage" hidden></div>
 <div id="detailPage" hidden>
   <section id="pg"></section>
+  <aside id="chat">
+    <header><b>💬 Sửa bằng chat</b><span class="small" id="chatWho"></span>
+      <button id="chatNew" title="Bắt đầu cuộc trò chuyện mới (agent quên các lượt trước)">Mới</button>
+      <button id="chatHide" title="Ẩn khung chat">✕</button></header>
+    <div id="chatLog"></div>
+    <div id="chatMarks"></div>
+    <div class="chatIn">
+      <textarea id="chatText" placeholder="Viết yêu cầu sửa… (Enter gửi, Shift+Enter xuống dòng)"></textarea>
+      <div class="row"><button id="chatMark" title="Khoanh chỗ sai trên ảnh trắng (K) để gửi kèm tin nhắn">⬚ Khoanh lỗi</button><span class="sp"></span>
+        <button id="chatStop" hidden>■ Dừng</button><button id="chatSend" class="primary">Gửi</button></div>
+    </div>
+  </aside>
+  <button id="chatOpen" hidden>💬 Chat sửa</button>
   <aside id="side">
     <div class="top"><a href="#/">← Danh sách mẫu</a><div class="t" id="dname"></div><div id="dbadge"></div></div>
     <nav id="menu"></nav>
@@ -236,7 +365,7 @@ let runs = [];
 const thumbs = {};
 async function loadRuns() { runs = await api('GET', '/templates'); }
 async function showList() {
-  $('listPage').hidden = false; $('detailPage').hidden = true; cur = null;
+  $('listPage').hidden = false; $('detailPage').hidden = true; $('designsPage').hidden = true; $('setupPage').hidden = true; cur = null;
   await loadRuns();
   const g = $('grid'); g.querySelectorAll('.card').forEach(c => c.remove());
   for (const r of runs) {
@@ -288,7 +417,7 @@ function stepState(s, r) {
 }
 const stateOf = r => { const a = r.auto || {}; return (a.status || '') + (a.steps || []).length + (r.published || ''); };
 async function openDetail(id, step) {
-  $('listPage').hidden = true; $('detailPage').hidden = false;
+  $('listPage').hidden = true; $('detailPage').hidden = false; $('designsPage').hidden = true; $('setupPage').hidden = true;
   if (!runs.length || !runs.find(x => x.id === id)) await loadRuns();
   const r = runs.find(x => x.id === id);
   if (!r) { $('pg').innerHTML = '<p class="note">Không có mẫu này.</p>'; return; }
@@ -305,7 +434,8 @@ async function openDetail(id, step) {
   $('dname').textContent = r.name || r.id; $('dbadge').innerHTML = badge(r);
   $('menu').innerHTML = STEPS.map(s => `<button data-s="${s.key}" class="${s.key === step ? 'on' : ''}">${s.title}${stepState(s, r)}</button>`).join('');
   $('menu').querySelectorAll('button').forEach(b => b.onclick = () => location.hash = `#/t/${id}/${b.dataset.s}`);
-  $('dfoot').innerHTML = `<a href="#" id="again">AI dựng lại từ đầu</a> · mã ${r.id}${r.published ? ' · bản v' + r.published : ''}`;
+  $('dfoot').innerHTML = `<div id="agentBox"></div><a href="#" id="again">AI dựng lại từ đầu</a> · mã ${r.id}${r.published ? ' · bản v' + r.published : ''}`;
+  agentFoot(id); chatOpen(id);
   $('again').onclick = async e => { e.preventDefault(); if (!confirm('AI dựng lại mẫu này từ đầu (mất các chỉnh sửa tay)?')) return;
     await api('POST', `/templates/${id}/auto`, {provider: $('provider').value, reviewRounds: +$('rounds').value}); location.hash = `#/t/${id}`; };
   if (same) return;
@@ -319,11 +449,534 @@ async function openDetail(id, step) {
   try { await VIEW[step](r, body, $('prev')); } catch (e) { body.innerHTML = `<p class="note err-note">${e.message}</p>`; }
 }
 function route() {
+  if (/^#\/setup/.test(location.hash)) { showSetup(); return; }
+  const d = location.hash.match(/^#\/designs(?:\/(\w+))?/);
+  if (d) { showDesigns(d[1]); return; }
   const m = location.hash.match(/^#\/t\/([^/]+)(?:\/(\w+))?/);
   if (m) openDetail(decodeURIComponent(m[1]), m[2]); else showList();
 }
+
+// ---------------------------------------------------------------------------------------------- the setup page
+// who does what in a build: the image model draws (steps 1, 2), the agent (Claude Code CLI with the project skills)
+// looks, redoes, fixes and fits each piece's grid; the code only measures (GET|PUT /settings)
+const AGENT_STEP_VI = {white: '1. Ảnh trắng', split: '2. Tách mảnh', grid: '3. Ghép lưới'};
+async function showSetup() {
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"})[c]);
+  $('listPage').hidden = true; $('detailPage').hidden = true; $('designsPage').hidden = true; cur = null;
+  const pg = $('setupPage'); pg.hidden = false;
+  pg.innerHTML = '<p class="note"><span class="spinner"></span> Đang tải…</p>';
+  let S, st;
+  try { [S, st] = await Promise.all([api('GET', '/settings'), api('GET', '/settings/status')]); }
+  catch (e) { pg.innerHTML = `<p class="note err-note">${e.message}</p>`; return; }
+  const ok = b => b ? '<span class="okv">✓</span>' : '<span class="errv">✗</span>';
+  const prov = ['codex', 'gemini', 'openai', 'fal'];
+  const KEY_VI = {gemini: 'Gemini (ảnh)', openai: 'OpenAI (ảnh)', fal: 'fal.ai (ảnh)', anthropic: 'Anthropic (agent Claude qua API)'};
+  const cx = st.codex || {}, keys = st.keys || {};
+  const keyRow = k => { const v = keys[k] || {};
+    return `<div class="row"><span style="min-width:220px">${KEY_VI[k]}</span>
+      <input type="password" id="suKey_${k}" size="34" autocomplete="off" placeholder="${v.set ? `đã đặt ${esc(v.hint)} (${v.source === 'page' ? 'trang này' : 'biến môi trường'}) — gõ để thay` : 'dán API key'}">
+      ${ok(v.set)} ${v.source === 'page' ? `<button data-clear="${k}" class="small">Xoá</button>` : ''}
+      <button data-test="${k}">Thử</button> <span class="small" id="suT_${k}"></span></div>`; };
+  pg.innerHTML = `<header><a href="#/">← Danh sách mẫu</a><h2>Cài đặt</h2><span class="sp" style="flex:1"></span>
+      <span class="small" id="suMsg"></span><button id="suSave" class="primary">Lưu cài đặt</button></header>
+    <div class="su">
+      <section class="panel stack"><h3>Kết nối <span class="small">CLI đăng nhập sẵn trên máy, hoặc API key</span></h3>
+        <p class="note">"Thử" kiểm tra kết nối không tạo ảnh, không tốn tiền (đọc danh sách model / trạng thái đăng nhập). Lưu trước khi thử khi vừa đổi.</p>
+        <h4 style="margin:4px 0">Codex CLI <span class="small">(gói ChatGPT, 0đ) — vẽ ảnh và/hoặc làm agent</span></h4>
+        <div class="row">Lệnh <input id="suCxCmd" size="18" placeholder="codex"> Thư mục đăng nhập (CODEX_HOME) <input id="suCxHome" size="26" placeholder="~/.codex">
+          Model <input id="suCxModel" size="14" placeholder="mặc định của gói"></div>
+        <div class="row small">${ok(cx.path)} ${esc(cx.version || 'không tìm thấy lệnh')} · ${ok(cx.logged_in)} ${esc(cx.login || 'chưa đăng nhập')} · ${esc(cx.home || '')}
+          <button data-test="codex">Thử</button> <span id="suT_codex"></span></div>
+        <p class="note small">Chưa đăng nhập: chạy <code>codex login</code> trên máy chủ (với CODEX_HOME đã chọn).</p>
+        <h4 style="margin:4px 0">Claude Code CLI <span class="small">— làm agent (xem, sửa, ghép lưới)</span></h4>
+        <div class="row">Lệnh <input id="suCmd" size="18"> ${ok(st.claude.path)} <span class="small">${esc(st.claude.version || 'không tìm thấy')}</span></div>
+        <div class="row">Tài khoản (cấu hình CLI) <select id="suCfg"><option value="">~/.claude (mặc định)</option>${(st.claude.config_dirs || []).slice(1).map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>
+          ${ok(st.claude.auth && st.claude.auth.logged_in)} <span class="small">${st.claude.auth && st.claude.auth.logged_in ? `${st.claude.auth.method === 'claude.ai' ? 'gói Claude (subscription)' : esc(st.claude.auth.method || '')} · ${esc(st.claude.auth.config || '')}` : 'chưa đăng nhập'}</span>
+          <button data-test="claude">Thử</button> <span class="small" id="suT_claude"></span></div>
+        <div class="row">Claude tính tiền theo <select id="suAuth"><option value="subscription">gói Claude (bỏ API key)</option><option value="api_key">API key Anthropic (theo token, trả phí)</option></select></div>
+        <h4 style="margin:4px 0">API key <span class="small">lưu ở <code>secrets.json</code> trong thư mục dữ liệu, không gửi lại trình duyệt</span></h4>
+        ${['gemini', 'openai', 'fal', 'anthropic'].map(keyRow).join('')}
+      </section>
+      <section class="panel stack"><h3>Tạo ảnh <span class="small">bước 1 (áo trắng), bước 2 (bản đồ mảnh), ảnh lưới tham chiếu</span></h3>
+        <p class="note">Model ảnh chỉ vẽ ảnh, không quyết định gì. Codex miễn phí (đăng nhập ChatGPT); các nhà khác tính tiền theo lượt.</p>
+        <div class="row">Nhà cung cấp <select id="suImg">${prov.map(p => `<option value="${p}">${p}${p === 'codex' ? ' (0đ, mặc định)' : ' (trả phí)'}</option>`).join('')}</select>
+          <span id="suImgOpt">Model <select id="suImgModel"></select> Chất lượng <select id="suImgQ"></select></span> <span class="small" id="suImgErr"></span></div>
+        <div class="row small">Sẵn sàng: ${prov.map(p => `${p} ${ok(st.image_providers[p])}`).join(' · ')}</div></section>
+      <section class="panel stack"><h3>Agent xem và sửa <span class="small">kiểm tra, chạy lại, sửa mảnh, ghép lưới từng mảnh</span></h3>
+        <p class="note">Agent chạy theo skill của project (<code>fullprint-mockup</code>, <code>fullprint-grid-piece</code>) và chỉ dùng tool MCP của fullprint.
+          Mỗi bước một lần chạy; bước 3 mỗi mảnh một lần chạy. Claude CLI: gói Claude tính vào hạn mức, API key tính theo token. Codex CLI: gói ChatGPT, đọc skill từ file.</p>
+        <div class="row">Người làm <select id="suRunner"><option value="claude-cli">Claude CLI (mặc định)</option><option value="codex-cli">Codex CLI (0đ)</option><option value="none">Tắt: chỉ máy chạy, không ai xem</option></select></div>
+        <div class="row" id="suClaudeModels">Model Claude bước 1, 2 <input id="suModel" size="14" placeholder="mặc định của CLI"> Model ghép lưới từng mảnh <input id="suPModel" size="14"></div>
+        <p class="note small" id="suCodexNote">Codex CLI dùng model ở mục Kết nối cho mọi lần chạy.</p>
+        <div class="row">Số mảnh chạy cùng lúc <input type="number" id="suPar" min="1" max="6" style="width:56px">
+          Giới hạn thời gian mỗi lần <input type="number" id="suTo" min="60" max="7200" style="width:76px"> s
+          Trần chi phí mỗi lần <input type="number" id="suBud" min="0" step="0.1" style="width:66px"> USD <span class="small">(0 = không đặt; chỉ Claude qua API key)</span></div>
+        <div class="row">MCP <input id="suMcp" size="34"></div>
+        <div class="row small">Skill: ${Object.entries(st.skills).map(([k, v]) => `${k} ${ok(v)}`).join(' · ')}</div></section>
+      <section class="panel stack"><h3>Bước 3 <span class="small">ghép lưới</span></h3>
+        <label><input type="checkbox" id="suSnap"> Máy tự kéo đường may vào mép sau khi ghép (130 / 40 / 20 px)</label>
+        <p class="note">Mặc định tắt: agent tự xem và quyết định snap chỗ nào. Bật khi chạy không có agent.</p></section>
+    </div>`;
+  const a = S.agent, cdx = S.codex || {};
+  $('suImg').value = S.image.provider; $('suRunner').value = a.runner; $('suCmd').value = a.command; $('suCfg').value = a.config_dir || ''; $('suModel').value = a.model;
+  $('suAuth').value = a.auth || 'subscription';
+  $('suCxCmd').value = cdx.command || ''; $('suCxHome').value = cdx.home || ''; $('suCxModel').value = cdx.model || '';
+  $('suPModel').value = a.piece_model; $('suPar').value = a.parallel; $('suTo').value = a.timeout_s; $('suBud').value = a.max_budget_usd;
+  $('suMcp').value = a.mcp_url; $('suSnap').checked = S.grid.auto_snap;
+  const runnerUi = () => { const c = $('suRunner').value === 'codex-cli';
+    $('suClaudeModels').hidden = c; $('suCodexNote').hidden = !c; };
+  $('suRunner').onchange = runnerUi; runnerUi();
+  const imgOpts = async () => {  // the API provider's image models / quality levels (free: its model list)
+    const p = $('suImg').value; $('suImgOpt').hidden = p === 'codex'; $('suImgErr').textContent = '';
+    if (p === 'codex') return;
+    let m; try { m = await api('GET', `/settings/image-models/${p}`); } catch (e) { $('suImgErr').textContent = e.message; return; }
+    const keep = p === S.image.provider;
+    const names = [...new Set([...(m.default ? [m.default] : []), ...m.models, ...(keep && S.image.model ? [S.image.model] : [])])];
+    $('suImgModel').innerHTML = `<option value="">mặc định${m.default ? ' (' + esc(m.default) + ')' : ''}</option>` + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    $('suImgQ').innerHTML = `<option value="">mặc định${m.default_quality ? ' (' + esc(m.default_quality) + ')' : ''}</option>` + (m.qualities || []).map(q => `<option>${esc(q)}</option>`).join('');
+    $('suImgModel').value = keep ? S.image.model || '' : ''; $('suImgQ').value = keep ? S.image.quality || '' : '';
+    if (m.error) $('suImgErr').textContent = m.error;
+  };
+  $('suImg').onchange = imgOpts; imgOpts();
+  pg.querySelectorAll('[data-test]').forEach(b => b.onclick = async () => {
+    const k = b.dataset.test, out = $('suT_' + k); out.innerHTML = '<span class="spinner"></span>';
+    try { const r = await api('POST', `/settings/test/${k}`); out.innerHTML = `${ok(r.ok)} ${esc(r.detail || '')}`; }
+    catch (e) { out.innerHTML = `${ok(false)} ${esc(e.message)}`; } });
+  pg.querySelectorAll('[data-clear]').forEach(b => b.onclick = async () => {
+    if (!confirm(`Xoá API key ${KEY_VI[b.dataset.clear]} đã lưu trên trang này?`)) return;
+    try { await api('PUT', '/settings', {secrets: {[b.dataset.clear]: ''}}); showSetup(); } catch (e) { $('suMsg').textContent = 'Lỗi: ' + e.message; } });
+  $('suSave').onclick = async () => {
+    const secrets = {};
+    for (const k of Object.keys(KEY_VI)) { const v = $('suKey_' + k).value.trim(); if (v) secrets[k] = v; }
+    const body = {image: {provider: $('suImg').value, model: $('suImg').value === 'codex' ? '' : $('suImgModel').value, quality: $('suImg').value === 'codex' ? '' : $('suImgQ').value},
+      grid: {auto_snap: $('suSnap').checked},
+      codex: {command: $('suCxCmd').value.trim(), home: $('suCxHome').value.trim(), model: $('suCxModel').value.trim()},
+      agent: {runner: $('suRunner').value, auth: $('suAuth').value, command: $('suCmd').value.trim() || 'claude', config_dir: $('suCfg').value, model: $('suModel').value.trim(),
+        piece_model: $('suPModel').value.trim(), parallel: +$('suPar').value, timeout_s: +$('suTo').value,
+        max_budget_usd: +$('suBud').value || 0, mcp_url: $('suMcp').value.trim()}};
+    if (Object.keys(secrets).length) body.secrets = secrets;
+    if (body.image.provider !== 'codex' && body.image.provider !== S.image.provider && !confirm(`${body.image.provider} tính tiền theo lượt. Vẫn dùng?`)) return;
+    if (body.agent.runner === 'claude-cli' && body.agent.auth === 'api_key' && a.auth !== 'api_key' && !confirm('Agent Claude sẽ tính tiền theo token qua API key. Vẫn dùng?')) return;
+    try { await api('PUT', '/settings', body); $('suMsg').textContent = '✓ đã lưu'; showSetup(); }
+    catch (e) { $('suMsg').textContent = 'Lỗi: ' + e.message; }
+  };
+}
+// ---------------------------------------------------------------------------------------------- the chat (detail page)
+// the person asks for a fix in words, with spots circled on the white photo; the agent of the setup page (Claude /
+// Codex CLI, skill fullprint-edit) does it with the MCP tools and answers here (GET|POST /templates/{id}/chat)
+const CHAT = {id: null, data: null, pending: [], timer: null, last: ''};
+const mdLite = s => escH(s || '').replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+function chatShown(on) { localStorage.aop_chat = on ? '1' : '0'; $('detailPage').classList.toggle('nochat', !on); $('chatOpen').hidden = on; }
+async function chatOpen(id) {
+  if (CHAT.id !== id) { CHAT.id = id; CHAT.pending = []; CHAT.data = null; CHAT.last = ''; $('chatLog').innerHTML = ''; chatMarksUi(); }
+  chatShown(localStorage.aop_chat !== '0');
+  await chatLoad();
+}
+async function chatLoad() {
+  const id = CHAT.id; if (!id) return;
+  let d; try { d = await api('GET', `/templates/${id}/chat`); } catch (e) { $('chatLog').innerHTML = `<p class="note err-note">${escH(e.message)}</p>`; return; }
+  if (CHAT.id !== id) return;
+  CHAT.data = d; chatRender();
+  clearTimeout(CHAT.timer);
+  if (d.running) CHAT.timer = setTimeout(chatLoad, 2000);
+}
+// the step is redrawn only when the person asks (an answer that changed the mockup shows the button): never on its own,
+// so nothing being edited in the step is lost
+function chatReloadStep() { if (!cur) return; const st = curStep; curStep = null; openDetail(cur, st); }
+function chatRender() {
+  const d = CHAT.data || {messages: []}, log = $('chatLog');
+  const key = JSON.stringify(d.messages.map(m => [m.id, m.status, (m.steps || []).length, (m.text || '').length, !!m.changed]));
+  $('chatSend').disabled = !!d.running; $('chatStop').hidden = !d.running;
+  if (key === CHAT.last) return; CHAT.last = key;
+  const near = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  log.innerHTML = d.messages.length ? d.messages.map(m => {
+    if (m.role === 'user') return `<div class="cm user">${escH(m.text || '')}${m.marks && m.marks.length ? `<div class="meta" style="color:#dde">⬚ ${m.marks.length} chỗ khoanh</div>` : ''}</div>`;
+    const counts = {}; (m.steps || []).forEach(t => counts[t] = (counts[t] || 0) + 1);
+    const tools = Object.keys(counts).length ? `<div class="tools">${Object.entries(counts).map(([t, n]) => `<span>${escH(t)}${n > 1 ? ' ×' + n : ''}</span>`).join('')}</div>` : '';
+    const body = m.status === 'running' ? `<span class="spinner"></span> Đang làm…${m.steps && m.steps.length ? ' ' + escH(m.steps[m.steps.length - 1]) : ''}` : mdLite(m.text);
+    const meta = m.status === 'running' ? '' : `<div class="meta">${{done: '✓', failed: '✗ lỗi', stopped: '■ đã dừng'}[m.status] || ''}${m.s ? ' · ' + m.s + ' s' : ''}${m.cost_usd && m.runner === 'claude-cli' && m.auth === 'api_key' ? ' · $' + (+m.cost_usd).toFixed(3) : ''}${m.runner ? ' · ' + escH(m.runner) : ''}</div>`;
+    const re = m.changed && m.status !== 'running' ? '<div class="meta"><button class="small" data-reload>↻ Xem thay đổi</button> agent đã sửa mẫu</div>' : '';
+    return `<div class="cm agent ${m.status}">${tools}${body}${meta}${re}</div>`;
+  }).join('') : `<p class="note small">Viết điều cần sửa ở mẫu này (vd. "nách phải lệch khỏi đường chỉ", "bo cổ ăn vào da"), có thể khoanh chỗ sai trên ảnh.
+    Agent chạy theo Cài đặt (Claude CLI / Codex CLI), skill <code>fullprint-edit</code>, chỉ dùng tool MCP của fullprint.</p>`;
+  log.querySelectorAll('[data-reload]').forEach(b => b.onclick = chatReloadStep);
+  if (near || d.running) log.scrollTop = log.scrollHeight;
+}
+function chatMarksUi() {
+  const box = $('chatMarks');
+  box.innerHTML = CHAT.pending.map((m, i) => `<div class="mk">⬚ ${i + 1}<input data-i="${i}" placeholder="ghi chú chỗ ${i + 1} (không bắt buộc)" value="${escH(m.note)}"><button data-x="${i}" title="Bỏ">✕</button></div>`).join('');
+  box.querySelectorAll('input').forEach(el => el.oninput = () => CHAT.pending[+el.dataset.i].note = el.value);
+  box.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { CHAT.pending.splice(+b.dataset.x, 1); chatMarksUi(); });
+}
+async function chatSend() {
+  const text = $('chatText').value.trim();
+  if (!text && !CHAT.pending.length) return;
+  $('chatSend').disabled = true;
+  try { await api('POST', `/templates/${CHAT.id}/chat`, {text, step: curStep, marks: CHAT.pending.map(m => ({box: m.box, note: m.note}))});
+    $('chatText').value = ''; CHAT.pending = []; chatMarksUi(); }
+  catch (e) { alert(e.message); }
+  await chatLoad();
+}
+// circling: the white photo (or the uploaded one) full screen; the circles are photo px, sent with the next message
+async function chatCircle() {
+  const id = CHAT.id;
+  let url; try { url = await blobUrl(`/templates/${id}/files/white`); } catch (e) { url = await blobUrl(`/templates/${id}/image`); }
+  let old = []; try { old = await api('GET', `/templates/${id}/marks`) || []; } catch (e) {}
+  const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+  const box = document.createElement('div'); box.className = 'mkbox';
+  box.innerHTML = `<div class="bar"><b>Khoanh lỗi</b><span>Kéo khung quanh chỗ sai · lăn chuột để phóng · Space/chuột phải để kéo ảnh · bấm vào khung mới để bỏ</span>
+    <span style="flex:1"></span><span id="mkN"></span><button id="mkDone" class="primary">Xong</button></div><canvas></canvas>`;
+  document.body.appendChild(box);
+  const cv = box.querySelector('canvas'), cx = cv.getContext('2d'), W = im.naturalWidth, H = im.naturalHeight;
+  let z = 1, ox = 0, oy = 0, drag = null, pan = null, space = false;
+  const size = () => { const r = cv.getBoundingClientRect(); cv.width = r.width * devicePixelRatio; cv.height = r.height * devicePixelRatio; };
+  size(); z = Math.min(cv.width / W, cv.height / H) * 0.96; ox = (cv.width - W * z) / 2; oy = (cv.height - H * z) / 2;
+  const toImg = e => { const r = cv.getBoundingClientRect(); return [((e.clientX - r.left) * devicePixelRatio - ox) / z, ((e.clientY - r.top) * devicePixelRatio - oy) / z]; };
+  const rect = (b, col, dash, label) => { cx.strokeStyle = col; cx.lineWidth = 2 * devicePixelRatio; cx.setLineDash(dash ? [6, 4] : []);
+    cx.strokeRect(ox + b[0] * z, oy + b[1] * z, (b[2] - b[0]) * z, (b[3] - b[1]) * z); cx.setLineDash([]);
+    if (label) { cx.fillStyle = col; cx.font = `${13 * devicePixelRatio}px sans-serif`; cx.fillText(label, ox + b[0] * z, oy + b[1] * z - 4 * devicePixelRatio); } };
+  const draw = () => { cx.setTransform(1, 0, 0, 1, 0, 0); cx.fillStyle = '#111'; cx.fillRect(0, 0, cv.width, cv.height);
+    cx.imageSmoothingEnabled = z < 3; cx.drawImage(im, ox, oy, W * z, H * z);
+    old.forEach(m => rect(m.box, m.done ? '#4ade80' : '#a3a3a3', !m.done, (m.done ? '✓ ' : '') + (m.note || '').slice(0, 30)));
+    CHAT.pending.forEach((m, i) => rect(m.box, '#facc15', false, `${i + 1}${m.note ? ' ' + m.note.slice(0, 30) : ''}`));
+    if (drag) rect([Math.min(drag.a[0], drag.b[0]), Math.min(drag.a[1], drag.b[1]), Math.max(drag.a[0], drag.b[0]), Math.max(drag.a[1], drag.b[1])], '#facc15', true);
+    box.querySelector('#mkN').textContent = `${CHAT.pending.length} chỗ mới`; };
+  cv.onwheel = e => { e.preventDefault(); const r = cv.getBoundingClientRect(), px = (e.clientX - r.left) * devicePixelRatio, py = (e.clientY - r.top) * devicePixelRatio;
+    const k = Math.exp(-e.deltaY * 0.0015), nz = Math.max(0.05, Math.min(40, z * k)); ox = px - (px - ox) * nz / z; oy = py - (py - oy) * nz / z; z = nz; draw(); };
+  cv.oncontextmenu = e => e.preventDefault();
+  cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId);
+    if (e.button !== 0 || space) { pan = [e.clientX, e.clientY]; return; }
+    const p = toImg(e); drag = {a: p, b: p}; };
+  cv.onpointermove = e => { if (pan) { ox += (e.clientX - pan[0]) * devicePixelRatio; oy += (e.clientY - pan[1]) * devicePixelRatio; pan = [e.clientX, e.clientY]; draw(); }
+    else if (drag) { drag.b = toImg(e); draw(); } };
+  cv.onpointerup = () => { pan = null; if (!drag) return; const {a, b} = drag; drag = null;
+    const bx = [Math.max(0, Math.floor(Math.min(a[0], b[0]))), Math.max(0, Math.floor(Math.min(a[1], b[1]))), Math.min(W, Math.ceil(Math.max(a[0], b[0]))), Math.min(H, Math.ceil(Math.max(a[1], b[1])))];
+    if ((bx[2] - bx[0]) * z < 8 && (bx[3] - bx[1]) * z < 8) {  // a click: on a new circle = drop it
+      const i = CHAT.pending.findIndex(m => a[0] >= m.box[0] && a[0] <= m.box[2] && a[1] >= m.box[1] && a[1] <= m.box[3]);
+      if (i >= 0) CHAT.pending.splice(i, 1); draw(); return; }
+    CHAT.pending.push({box: bx, note: ''}); draw(); };
+  const key = e => { if (e.code === 'Space') { space = e.type === 'keydown'; e.preventDefault(); } if (e.type === 'keydown' && e.key === 'Escape') close(); };
+  const close = () => { document.removeEventListener('keydown', key); document.removeEventListener('keyup', key); removeEventListener('resize', onR); box.remove(); URL.revokeObjectURL(url); chatMarksUi(); $('chatText').focus(); };
+  const onR = () => { size(); draw(); };
+  document.addEventListener('keydown', key); document.addEventListener('keyup', key); addEventListener('resize', onR);
+  box.querySelector('#mkDone').onclick = close; draw();
+}
+$('chatSend').onclick = chatSend;
+$('chatText').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); chatSend(); } };
+$('chatMark').onclick = () => chatCircle().catch(e => alert(e.message));
+$('chatStop').onclick = async () => { try { await api('POST', `/templates/${CHAT.id}/chat/stop`); } catch (e) {} chatLoad(); };
+$('chatNew').onclick = async () => { if (!confirm('Bắt đầu cuộc trò chuyện mới? Agent sẽ quên các lượt trước.')) return;
+  try { await api('DELETE', `/templates/${CHAT.id}/chat`); } catch (e) { alert(e.message); } CHAT.last = ''; chatLoad(); };
+$('chatHide').onclick = () => chatShown(false); $('chatOpen').onclick = () => chatShown(true);
+document.addEventListener('keydown', e => { if (e.key === 'k' && !$('detailPage').hidden && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)
+  && !document.querySelector('.mkbox') && !e.metaKey && !e.ctrlKey) { chatShown(true); chatCircle().catch(err => alert(err.message)); } });
+
+// the agent run of one template, in the detail page's footer: start it, follow its steps / pieces
+async function agentFoot(id) {
+  const box = $('agentBox'); if (!box) return;
+  let s = {status: 'none'};
+  try { s = await api('GET', `/templates/${id}/agent`); } catch (e) {}
+  if (cur !== id) return;
+  const icon = x => ({done: '✓', failed: '✗', running: '…'}[x] || '');
+  const steps = (s.steps || []).map(x => `${AGENT_STEP_VI[x.step] || x.step} ${icon(x.status)}${x.pieces ? ' (' + Object.entries(x.pieces).map(([p, v]) => `${p}${icon(v.status)}`).join(' ') + ')' : ''}`).join(' · ');
+  box.innerHTML = s.status === 'running' ? `🤖 Agent đang chạy: ${steps}`
+    : `<a href="#" id="agentGo" title="Agent (Claude CLI / Codex CLI, chọn ở Cài đặt) làm 3 bước theo skill">🤖 Agent làm 3 bước</a>`
+      + (s.status !== 'none' ? ` · lần trước: ${s.status === 'done' ? 'xong' : 'lỗi'} ${steps}${s.error ? ' — ' + s.error.slice(0, 120) : ''}` : '');
+  const go = $('agentGo');
+  if (go) go.onclick = async e => { e.preventDefault();
+    if (!confirm('Agent (chọn ở Cài đặt) làm lại 3 bước của mẫu này theo skill: ảnh trắng, tách mảnh, ghép lưới từng mảnh. Chạy?')) return;
+    try { await api('POST', `/templates/${id}/agent`, {}); } catch (err) { alert(err.message); return; } agentFoot(id); };
+  clearTimeout(agentFoot.t);
+  if (s.status === 'running') agentFoot.t = setTimeout(() => agentFoot(id), 4000);
+}
+
+// ---------------------------------------------------------------------------------------------- the design manager
+// a design belongs to a print template (tee / sweat / hoodie): one image per piece (its box on the template, the ribs
+// inside it), composed into the template's whole canvas by the server and kept in the library; then laid on every
+// mockup of that template (step 4 picks it too)
+const SLOT_VI = {front: 'Thân trước', back: 'Thân sau', lsleeve: 'Tay trái', rsleeve: 'Tay phải', hood: 'Mũ', pocket: 'Túi'};
+const slotVi = s => { const [p, sub] = s.split('.'); const base = SLOT_VI[p] || p;
+  return !sub ? base : sub === 'collar' ? `Cổ (${base.toLowerCase()})` : (p.endsWith('sleeve') ? 'Bo tay' : 'Bo gấu') + ` (${base.toLowerCase()})`; };
+const DMS = {kind: null, editing: null, name: '', slots: {}, removed: {}, sel: null};  // slots: {slot: {src: data URL | blob URL, place {x, y, s, r}, changed, moved}}
+async function shrink(f, max = 4000) {  // a phone photo as a JPEG data URL no larger than `max` px
+  const url = URL.createObjectURL(f), im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+  const k = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement('canvas');
+  c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+  URL.revokeObjectURL(url); return c.toDataURL('image/jpeg', 0.92);
+}
+async function showDesigns(kind) {
+  // a workbench like step 2 / 4: the options bar (template, name, save), the library and the pieces as layers on the
+  // left, the template's whole canvas in the middle (zoom / pan). Each piece takes one image; drag it in its box to
+  // move it, its corners to scale, the knob to turn it. The ribs (collar, bands) are pieces of their own.
+  $('listPage').hidden = true; $('detailPage').hidden = true; $('setupPage').hidden = true; cur = null;
+  const pg = $('designsPage'); pg.hidden = false;
+  let kinds = [];
+  try { kinds = await api('GET', '/print-templates'); } catch (e) { pg.innerHTML = `<p class="note err-note">${e.message}</p>`; return; }
+  if (!kinds.length) { pg.innerHTML = '<p class="note">Chưa có template in nào.</p>'; return; }
+  kind = kinds.some(k => k.kind === kind) ? kind : (DMS.kind && kinds.some(k => k.kind === DMS.kind) ? DMS.kind : kinds[0].kind);
+  if (DMS.kind !== kind) Object.assign(DMS, {kind, editing: null, name: '', slots: {}, removed: {}, sel: null});
+  const info = await api('GET', `/print-templates/${kind}/design-slots`), [CW, CH] = info.canvas, slots = info.slots, order = Object.keys(slots);
+  if (!DMS.sel || !slots[DMS.sel]) DMS.sel = order[0];
+  const subsOf = s => order.filter(o => o.startsWith(s + '.'));
+  pg.innerHTML = `<header><a href="#/">← Danh sách mẫu</a><h2>Quản lý design</h2>
+      <div class="seg">${kinds.map(k => `<button data-k="${k.kind}" class="${k.kind === kind ? 'on' : ''}">${k.name || k.kind}</button>`).join('')}</div></header>
+    <div class="ws4 dmws">
+      <div class="w4opts"><div class="grp"><b id="dmTitle"></b></div>
+        <div class="grp">Tên <input id="dmName" size="22" placeholder="tên design"></div>
+        <div class="grp"><button id="dmNew">＋ Design mới</button><button id="dmSave" class="primary">Lưu design</button></div>
+        <div class="grp"><label title="Đường may nét đứt của template"><input type="checkbox" id="dmSeams" checked> Đường may</label>
+          <label title="Ô số của template dưới mảnh chưa có ảnh"><input type="checkbox" id="dmGrid" checked> Nền template</label></div>
+        <div class="grp"><span class="spin" id="dmMsg"></span></div><span style="flex:1"></span>
+        <div class="grp"><button id="dmApply">Áp vào mockup ↓</button></div></div>
+      <div class="w4side">
+        <div class="pnl"><h3>Thư viện</h3><div class="w4list" id="dmLib"><span class="small" style="padding:4px 10px">đang tải…</span></div></div>
+        <div class="pnl"><h3>Mảnh (lớp)</h3><div class="w4list" id="dmSlots"></div></div>
+        <div class="pnl grow"><h3>Căn chỉnh · <span id="dmSelName"></span></h3><div class="body" id="dmFit"></div></div>
+        <div class="pnl"><h3>Điều hướng</h3><div class="body"><div class="row"><span class="seg"><button id="w4zo" title="Thu nhỏ (-)">－</button>
+          <button id="w4zp" disabled style="opacity:1;min-width:58px">100%</button><button id="w4zi" title="Phóng to (+)">＋</button></span>
+          <button id="w4fit" title="Vừa khung (0)">Vừa khung</button></div></div></div></div>
+      <div class="w4wrap" id="dmWrap"><canvas id="dmCanvas"></canvas><div class="w4msg" id="dmDrop"></div></div>
+      <div class="w4status"><span>${CW}×${CH} px</span><span style="flex:1"></span>
+        <span>Bấm mảnh để chọn · Kéo trong mảnh: di chuyển ảnh · Góc: to / nhỏ · Núm tròn: xoay (Shift: bước 15°) · Kéo chỗ trống / Space: kéo khung · Lăn: phóng to · Thả ảnh vào mảnh</span></div>
+    </div>
+    <div class="panel stack" id="dmApplyBox"><div class="row" style="margin:0"><p class="cap" style="flex:1">Áp vào mockup cùng template</p></div>
+      <div class="libs" id="dmOut"><span class="small">Lưu design, rồi bấm “Áp vào mockup” để vẽ nó lên mọi mockup dùng template này. Bấm một mockup để mở ở bước 4.</span></div></div>`;
+  pg.querySelectorAll('[data-k]').forEach(b => b.onclick = () => location.hash = `#/designs/${b.dataset.k}`);
+  const say = m => $('dmMsg').textContent = m;
+  const tplUrl = f => LIBIM[`tpl:${kind}/${f}`] = LIBIM[`tpl:${kind}/${f}`] || blobUrl(`/print-templates/${kind}/files/${f}`);
+  const ims = {};
+  const loadIm = src => ims[src] || (ims[src] = new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; }));
+  let tpl = null, seams = null;
+  tplUrl('structure.jpg').then(loadIm).then(i => { tpl = i; draw(); }).catch(() => {});
+  tplUrl('seams.png').then(loadIm).then(i => { seams = i; draw(); }).catch(() => {});
+  const P0 = () => ({x: 0, y: 0, s: 1, r: 0});
+  const pl = s => DMS.slots[s].place = DMS.slots[s].place || P0();
+
+  // ------------------------------------------------------------------ the library
+  let lib = [];
+  async function loadLib() {
+    try { lib = await api('GET', `/print-designs?kind=${encodeURIComponent(kind)}`); } catch (e) { lib = []; }
+    const box = $('dmLib');
+    box.innerHTML = lib.length ? lib.map(d => `<div class="w4row ${d.id === DMS.editing ? 'on' : ''}" data-id="${d.id}" title="Bấm để sửa">
+      <img class="th2"><span class="nm">${d.name}</span><button class="x" data-x="${d.id}" title="Xoá">✕</button></div>`).join('')
+      : '<span class="small" style="padding:4px 10px">Chưa có design nào.</span>';
+    box.querySelectorAll('.w4row').forEach(c => { const u = `/print-designs/${c.dataset.id}/image?small=1`;
+      (LIBIM[u] = LIBIM[u] || blobUrl(u)).then(x => c.querySelector('img').src = x).catch(() => {});
+      c.onclick = e => { if (!e.target.closest('[data-x]')) edit(c.dataset.id); }; });
+    box.querySelectorAll('[data-x]').forEach(b => b.onclick = async () => {
+      const d = lib.find(x => x.id === b.dataset.x); if (!confirm(`Xoá design “${d ? d.name : b.dataset.x}”?`)) return;
+      try { await api('DELETE', `/print-designs/${b.dataset.x}`); } catch (e) { alert(e.message); return; }
+      if (DMS.editing === b.dataset.x) Object.assign(DMS, {editing: null, name: '', slots: {}, removed: {}}); await loadLib(); sync();
+    });
+  }
+  async function edit(id) {  // a saved design: its piece images and their placement (one made from a whole file has none)
+    const d = lib.find(x => x.id === id); if (!d) return;
+    Object.assign(DMS, {editing: id, name: d.name, slots: {}, removed: {}});
+    say('đang mở…');
+    for (const s of d.pieces || []) { try { DMS.slots[s] = {src: await blobUrl(`/print-designs/${id}/pieces/${s}`), place: {...P0(), ...((d.place || {})[s] || {})}}; } catch (e) {} }
+    say((d.pieces || []).length ? '' : 'Design này làm từ một file nguyên khổ: chọn ảnh cho các mảnh sẽ tạo bản mới.');
+    $('dmLib').querySelectorAll('.w4row').forEach(c => c.classList.toggle('on', c.dataset.id === id)); sync();
+  }
+
+  // ------------------------------------------------------------------ the pieces (layers) and the fit panel
+  function sync() {
+    $('dmTitle').textContent = DMS.editing ? 'Sửa design' : 'Design mới'; $('dmName').value = DMS.name;
+    const box = $('dmSlots');
+    box.innerHTML = order.map(s => { const v = DMS.slots[s], sub = s.includes('.');
+      return `<div class="w4row ${s === DMS.sel ? 'on' : ''} ${sub ? 'sub' : ''}" data-s="${s}"><span class="th2 tpl" ${v ? `style="background-image:url('${v.src}')"` : ''}></span>
+        <span class="nm">${slotVi(s)}</span><button data-pick="${s}" title="Chọn ảnh cho mảnh này">${v ? 'Đổi' : '＋ Ảnh'}</button></div>`; }).join('');
+    tplUrl('structure.jpg').then(u => box.querySelectorAll('.w4row').forEach(r => { if (DMS.slots[r.dataset.s]) return;
+      const t = r.querySelector('.tpl'), [x, y, w, h] = slots[r.dataset.s];
+      Object.assign(t.style, {backgroundImage: `url('${u}')`, backgroundSize: `${CW / w * 100}% ${CH / h * 100}%`,
+        backgroundPosition: `${w < CW ? x / (CW - w) * 100 : 0}% ${h < CH ? y / (CH - h) * 100 : 0}%`}); })).catch(() => {});
+    box.querySelectorAll('.w4row').forEach(r => {
+      const s = r.dataset.s;
+      r.onclick = e => { if (e.target.closest('[data-pick]')) pick(s); else select(s); };
+      r.ondragover = e => { e.preventDefault(); r.classList.add('over'); }; r.ondragleave = () => r.classList.remove('over');
+      r.ondrop = e => { e.preventDefault(); r.classList.remove('over'); setSlot(s, e.dataTransfer.files[0]); };
+    });
+    fitPanel(); draw();
+  }
+  function select(s) { DMS.sel = s; $('dmSlots').querySelectorAll('.w4row').forEach(r => r.classList.toggle('on', r.dataset.s === s)); fitPanel(); draw(); }
+  function fitPanel() {
+    const s = DMS.sel, v = DMS.slots[s], el = $('dmFit'); $('dmSelName').textContent = slotVi(s);
+    if (!v) { el.innerHTML = `<p class="note">Mảnh này chưa có ảnh. Bấm <b>＋ Ảnh</b> hoặc kéo thả ảnh vào mảnh trên khung.</p>`; return; }
+    const p = pl(s);
+    el.innerHTML = `<div class="row">Tỉ lệ <input type="range" id="fS" min="10" max="400" value="${Math.round(p.s * 100)}"><input type="number" id="fSn" value="${Math.round(p.s * 100)}">%</div>
+      <div class="row">Xoay <input type="range" id="fR" min="-180" max="180" value="${Math.round(p.r)}"><input type="number" id="fRn" value="${Math.round(p.r)}">°</div>
+      <div class="row"><button id="fCover" title="Phủ kín khung mảnh, căn giữa">Phủ kín (đặt lại)</button><button id="fRm" title="Bỏ ảnh của mảnh này">Bỏ ảnh</button></div>`;
+    const set = (k, val) => { p[k] = val; mark(); draw(); };
+    $('fS').oninput = e => { $('fSn').value = e.target.value; set('s', e.target.value / 100); };
+    $('fSn').onchange = e => { $('fS').value = e.target.value; set('s', Math.max(1, +e.target.value) / 100); };
+    $('fR').oninput = e => { $('fRn').value = e.target.value; set('r', +e.target.value); };
+    $('fRn').onchange = e => { $('fR').value = e.target.value; set('r', +e.target.value); };
+    $('fCover').onclick = () => { Object.assign(p, P0()); mark(); fitPanel(); draw(); };
+    $('fRm').onclick = () => { delete DMS.slots[s]; DMS.removed = {...(DMS.removed || {}), [s]: true}; sync(); };
+  }
+  const mark = () => { const v = DMS.slots[DMS.sel]; if (v) v.moved = true; };
+  function pick(s) { const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/*'; f.onchange = () => setSlot(s, f.files[0]); f.click(); }
+  async function setSlot(s, f) {
+    if (!f || !f.type.startsWith('image/')) return;
+    say('đang đọc ảnh…'); DMS.slots[s] = {src: await shrink(f), changed: true, place: P0()}; if (DMS.removed) delete DMS.removed[s];
+    say(''); DMS.sel = s; sync();
+  }
+
+  // ------------------------------------------------------------------ the canvas: view, drawing, hit tests
+  const wrap = $('dmWrap'), cv = $('dmCanvas'), g = cv.getContext('2d');
+  let z = 1, tx = 0, ty = 0, fitted = true, raf = 0;
+  const fit = () => { const w = wrap.clientWidth, h = wrap.clientHeight; z = Math.min(w / CW, h / CH) * 0.96; tx = (w - CW * z) / 2; ty = (h - CH * z) / 2; fitted = true; draw(); };
+  const zoomAt = (k, mx, my) => { const z2 = Math.min(2, Math.max(0.01, z * k)); tx = mx - (mx - tx) * z2 / z; ty = my - (my - ty) * z2 / z; z = z2; fitted = false; draw(); };
+  const toCanvas = (mx, my) => [(mx - tx) / z, (my - ty) / z];
+  function geo(s) {  // the piece image's frame in canvas px: centre, half sizes, angle (null without an image or loaded image)
+    const v = DMS.slots[s], im = v && ims[v.src] && ims[v.src].done; if (!im) return null;
+    const [x, y, w, h] = slots[s], p = pl(s), k = Math.max(w / im.width, h / im.height) * p.s;
+    return {cx: x + w / 2 + p.x * w, cy: y + h / 2 + p.y * h, hw: im.width * k / 2, hh: im.height * k / 2, a: p.r * Math.PI / 180, im, k};
+  }
+  const rot = (G, u, v) => [G.cx + u * Math.cos(G.a) - v * Math.sin(G.a), G.cy + u * Math.sin(G.a) + v * Math.cos(G.a)];
+  const corners = G => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => rot(G, a * G.hw, b * G.hh));
+  const knob = G => rot(G, 0, -G.hh - 34 / z);
+  function draw() { if (!raf) raf = requestAnimationFrame(paint); }
+  function paint() {
+    raf = 0;
+    const dpr = devicePixelRatio || 1, W = wrap.clientWidth, H = wrap.clientHeight;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    $('w4zp').textContent = Math.round(z * 100 * 10) / 10 + '%';
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#2b2b2b'; g.fillRect(0, 0, W, H);
+    g.setTransform(dpr * z, 0, 0, dpr * z, dpr * tx, dpr * ty);
+    g.shadowColor = '#0009'; g.shadowBlur = 24; g.fillStyle = '#fff'; g.fillRect(0, 0, CW, CH); g.shadowBlur = 0;
+    if (tpl && $('dmGrid').checked) { g.globalAlpha = 0.55; g.drawImage(tpl, 0, 0, CW, CH); g.globalAlpha = 1; }
+    for (const s of order) {  // each piece clipped to its box; a body without the ribs inside it
+      const v = DMS.slots[s], [x, y, w, h] = slots[s], sub = s.includes('.');
+      if (v && !(ims[v.src] && ims[v.src].done)) loadIm(v.src).then(i => { if (i) { ims[v.src].done = i; draw(); } });
+      if (sub && !v) { g.fillStyle = '#fff'; g.fillRect(x, y, w, h); if (tpl && $('dmGrid').checked) { g.globalAlpha = 0.55; g.drawImage(tpl, x / CW * tpl.width, y / CH * tpl.height, w / CW * tpl.width, h / CH * tpl.height, x, y, w, h); g.globalAlpha = 1; } continue; }
+      const G = geo(s); if (!G) continue;
+      g.save(); g.beginPath(); g.rect(x, y, w, h);
+      if (!sub) for (const c of subsOf(s)) { const [a, b, cw, ch] = slots[c]; g.rect(a, b, cw, ch); }
+      g.clip('evenodd'); g.fillStyle = '#fff'; g.fillRect(x, y, w, h);
+      g.translate(G.cx, G.cy); g.rotate(G.a); g.scale(G.k, G.k); g.drawImage(G.im, -G.im.width / 2, -G.im.height / 2); g.restore();
+    }
+    if (seams && $('dmSeams').checked) g.drawImage(seams, 0, 0, CW, CH);
+    const px = 1 / z;
+    g.font = `600 ${13 * px}px system-ui, sans-serif`; g.textBaseline = 'top';
+    for (const s of order) { const [x, y, w, h] = slots[s], sub = s.includes('.'), on = s === DMS.sel;
+      g.lineWidth = (on ? 2.5 : 1.2) * px; g.strokeStyle = on ? '#2f80ed' : sub ? '#e0457b' : '#2f80ed99'; g.strokeRect(x, y, w, h);
+      if (!sub || on) { const t = slotVi(s), tw = g.measureText(t).width; g.fillStyle = on ? '#1d6fd6' : 'rgba(0,0,0,.7)';
+        g.fillRect(x, sub ? y + h : y, tw + 10 * px, 19 * px); g.fillStyle = '#fff'; g.fillText(t, x + 5 * px, (sub ? y + h : y) + 3 * px); } }
+    const G = geo(DMS.sel);
+    if (G) {  // the chosen piece's image frame: corners scale, the knob turns
+      const C = corners(G), K = knob(G), top = rot(G, 0, -G.hh);
+      g.lineWidth = 1.5 * px; g.strokeStyle = '#fff'; g.setLineDash([6 * px, 4 * px]); g.beginPath(); C.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.closePath(); g.stroke();
+      g.setLineDash([]); g.beginPath(); g.moveTo(...top); g.lineTo(...K); g.stroke();
+      g.fillStyle = '#fff'; g.strokeStyle = '#1d6fd6';
+      for (const p of C) { g.fillRect(p[0] - 5 * px, p[1] - 5 * px, 10 * px, 10 * px); g.strokeRect(p[0] - 5 * px, p[1] - 5 * px, 10 * px, 10 * px); }
+      g.beginPath(); g.arc(K[0], K[1], 6 * px, 0, 7); g.fill(); g.stroke();
+    }
+  }
+  const inBox = (s, X, Y) => { const [x, y, w, h] = slots[s]; return X >= x && X <= x + w && Y >= y && Y <= y + h; };
+  const slotAt = (X, Y) => order.filter(s => s.includes('.')).find(s => inBox(s, X, Y)) || order.find(s => !s.includes('.') && inBox(s, X, Y));
+  function hit(mx, my) {
+    const [X, Y] = toCanvas(mx, my), G = geo(DMS.sel), r = 9;
+    if (G) {
+      const K = knob(G); if (Math.hypot((K[0] - X) * z, (K[1] - Y) * z) < r + 2) return {k: 'rot'};
+      const ci = corners(G).findIndex(p => Math.hypot((p[0] - X) * z, (p[1] - Y) * z) < r); if (ci >= 0) return {k: 'scale'};
+      if (inBox(DMS.sel, X, Y) && slotAt(X, Y) === DMS.sel) return {k: 'move'};
+    }
+    const s = slotAt(X, Y); return s ? {k: 'select', s} : {k: 'pan'};
+  }
+  let drag = null, space = false;
+  wrap.addEventListener('pointerdown', e => {
+    const b = wrap.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top;
+    let h = space || e.button !== 0 ? {k: 'pan'} : hit(mx, my);
+    if (h.k === 'select') { select(h.s); h = DMS.slots[h.s] ? {k: 'move'} : {k: 'none'}; }
+    if (h.k === 'none') return;
+    wrap.setPointerCapture(e.pointerId);
+    const G = geo(DMS.sel), p = DMS.slots[DMS.sel] ? {...pl(DMS.sel)} : null;
+    drag = {k: h.k, mx, my, tx, ty, p, G}; wrap.classList.add('drag');
+  });
+  wrap.addEventListener('pointermove', e => {
+    const b = wrap.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top;
+    if (!drag) { const h = space ? {k: 'pan'} : hit(mx, my); wrap.style.cursor = {rot: 'grab', scale: 'nwse-resize', move: 'move', select: 'pointer', pan: 'grab'}[h.k]; return; }
+    if (drag.k === 'pan') { tx = drag.tx + mx - drag.mx; ty = drag.ty + my - drag.my; fitted = false; draw(); return; }
+    const s = DMS.sel, p = pl(s), [x, y, w, h] = slots[s], G = drag.G, [X, Y] = toCanvas(mx, my), [X0, Y0] = toCanvas(drag.mx, drag.my);
+    if (drag.k === 'move') { p.x = drag.p.x + (X - X0) / w; p.y = drag.p.y + (Y - Y0) / h; }
+    if (drag.k === 'scale') { const d0 = Math.hypot(X0 - G.cx, Y0 - G.cy), d1 = Math.hypot(X - G.cx, Y - G.cy); p.s = Math.max(0.05, drag.p.s * d1 / (d0 || 1)); }
+    if (drag.k === 'rot') { let a = (Math.atan2(Y - G.cy, X - G.cx) - Math.atan2(Y0 - G.cy, X0 - G.cx)) * 180 / Math.PI + drag.p.r;
+      a = ((a + 540) % 360) - 180; if (e.shiftKey) a = Math.round(a / 15) * 15; p.r = a; }
+    mark(); draw();
+  });
+  const end = () => { if (drag && drag.k !== 'pan') fitPanel(); drag = null; wrap.classList.remove('drag'); };
+  wrap.addEventListener('pointerup', end); wrap.addEventListener('pointercancel', end);
+  wrap.addEventListener('contextmenu', e => e.preventDefault());
+  wrap.addEventListener('wheel', e => { e.preventDefault(); const b = wrap.getBoundingClientRect();
+    zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - b.left, e.clientY - b.top); }, {passive: false});
+  wrap.addEventListener('dragover', e => { e.preventDefault(); const b = wrap.getBoundingClientRect(), [X, Y] = toCanvas(e.clientX - b.left, e.clientY - b.top), s = slotAt(X, Y);
+    $('dmDrop').textContent = s ? `Thả vào: ${slotVi(s)}` : ''; });
+  wrap.addEventListener('dragleave', () => $('dmDrop').textContent = '');
+  wrap.addEventListener('drop', e => { e.preventDefault(); $('dmDrop').textContent = ''; const b = wrap.getBoundingClientRect(),
+    [X, Y] = toCanvas(e.clientX - b.left, e.clientY - b.top), s = slotAt(X, Y); if (s) setSlot(s, e.dataTransfer.files[0]); });
+  const mid = k => zoomAt(k, wrap.clientWidth / 2, wrap.clientHeight / 2);
+  $('w4zi').onclick = () => mid(1.25); $('w4zo').onclick = () => mid(0.8); $('w4fit').onclick = fit;
+  $('dmSeams').onchange = draw; $('dmGrid').onchange = draw;
+  new ResizeObserver(() => { if (fitted) fit(); else draw(); }).observe(wrap);
+  if (window.__dmKey) { document.removeEventListener('keydown', window.__dmKey); document.removeEventListener('keyup', window.__dmKey); }
+  window.__dmKey = e => {
+    if (!wrap.isConnected || pg.hidden) return;
+    if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName)) return;
+    if (e.code === 'Space') { e.preventDefault(); space = e.type === 'keydown'; wrap.style.cursor = space ? 'grab' : ''; return; }
+    if (e.type !== 'keydown' || e.metaKey || e.ctrlKey) return;
+    const v = DMS.slots[DMS.sel], st = e.shiftKey ? 0.02 : 0.004, arrows = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key];
+    if (arrows && v) { e.preventDefault(); const p = pl(DMS.sel); p.x += arrows[0] * st; p.y += arrows[1] * st; mark(); draw(); return; }
+    const k = {'0': fit, '+': () => mid(1.25), '=': () => mid(1.25), '-': () => mid(0.8)}[e.key]; if (k) { e.preventDefault(); k(); }
+  };
+  document.addEventListener('keydown', window.__dmKey); document.addEventListener('keyup', window.__dmKey);
+
+  // ------------------------------------------------------------------ save, apply
+  $('dmName').oninput = e => DMS.name = e.target.value;
+  $('dmNew').onclick = () => { Object.assign(DMS, {editing: null, name: '', slots: {}, removed: {}}); $('dmLib').querySelectorAll('.w4row').forEach(c => c.classList.remove('on')); sync(); };
+  $('dmSave').onclick = async () => {
+    const pieces = {}, place = {};
+    const ed = lib.find(x => x.id === DMS.editing), fromParts = !!(ed && (ed.pieces || []).length);
+    for (const [s, v] of Object.entries(DMS.slots)) { if (v.changed || !fromParts) pieces[s] = v.src.startsWith('blob:') ? await toData(v.src) : v.src; place[s] = pl(s); }
+    if (fromParts) for (const s of Object.keys(DMS.removed || {})) pieces[s] = null;
+    const moved = Object.values(DMS.slots).some(v => v.moved);
+    if (!Object.keys(pieces).length && !moved && !(fromParts && DMS.name !== ed.name)) { say('chưa có thay đổi nào'); return; }
+    if (!fromParts && !Object.keys(pieces).length) { say('chọn ảnh cho ít nhất một mảnh'); return; }
+    say('đang lưu… (ghép khổ ' + CW + '×' + CH + ')'); $('dmSave').disabled = true;
+    try {
+      const body = {kind, name: DMS.name || 'design', pieces, place};
+      if (fromParts) body.replaces = DMS.editing;
+      const d = await api('POST', '/print-designs', body);
+      Object.assign(DMS, {editing: d.id, name: d.name, removed: {}});
+      for (const v of Object.values(DMS.slots)) { v.changed = false; v.moved = false; }
+      await loadLib(); say('✓ đã lưu'); sync();
+    } catch (e) { say('Lỗi: ' + e.message); }
+    $('dmSave').disabled = false;
+  };
+  async function toData(u) {  // a piece image opened from the server (blob URL) sent back as a data URL
+    const b = await (await fetch(u)).blob(); return await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); });
+  }
+  $('dmApply').onclick = async () => {
+    $('dmApplyBox').scrollIntoView({behavior: 'smooth'});
+    if (!DMS.editing) { say('chọn hoặc lưu một design trước'); return; }
+    if (Object.values(DMS.slots).some(v => v.changed || v.moved)) say('có chỉnh chưa lưu: áp bản đã lưu');
+    const id = DMS.editing; await loadRuns();
+    const same = runs.filter(x => x.published && x.printKind === kind), out = $('dmOut');
+    out.innerHTML = same.map(x => `<div class="d" data-r="${x.id}" title="Mở ở bước 4"><img><div class="n">${x.name || x.id} · đang vẽ…</div></div>`).join('')
+      || '<span class="small">Chưa có mockup nào dùng template này.</span>';
+    for (const x of same) {
+      const card = out.querySelector(`[data-r="${x.id}"]`);
+      card.onclick = () => { PT[x.id] = {design: id}; DM[x.id] = 'print'; location.hash = `#/t/${x.id}/design`; };
+      try {
+        const res = await api('POST', '/render', {templateId: x.id, version: 'draft', design: {mode: 'printFile', image: `print-design:${id}`, kind}}, true);
+        card.querySelector('img').src = URL.createObjectURL(await res.blob()); card.querySelector('.n').textContent = x.name || x.id;
+      } catch (e) { card.querySelector('.n').textContent = (x.name || x.id) + ' · lỗi: ' + e.message; }
+    }
+  };
+  await loadLib(); sync();
+}
 window.addEventListener('hashchange', route);
 const img = (path, cls = '') => { const im = document.createElement('img'); im.className = cls;
+  im.dataset.full = path.replace(/([?&])max=\d+&?/, '$1').replace(/[?&]$/, '');  // the click preview: full size
   blobUrl(path).then(u => im.src = u).catch(() => im.replaceWith(Object.assign(document.createElement('div'), {className: 'empty', textContent: 'Chưa có (bước này chưa chạy xong).'}))); return im; };
 function prevBox(prev, title, ...nodes) {
   const h = document.createElement('h4'); h.innerHTML = title; prev.appendChild(h);
@@ -342,15 +995,222 @@ window.addEventListener('message', e => {
   if (e.data.aop === 'selected' && onSelected) onSelected(e.data.piece);
 });
 
+// step 4's workbench, laid out like step 2's pixel editor: an options bar on top, panels on the left, the image in a
+// zoom / pan canvas (wheel zooms at the cursor, drag pans), a status bar. Views: the mockup, the photo, or both with a
+// split line to drag. Returns: side (the left panels' box), mode(m, onChange), mock(blob, note), say(text), fail(text)
+function ws4(el, id) {
+  el.insertAdjacentHTML('beforeend', `<div class="ws4">
+    <div class="w4opts"><div class="grp"><span class="seg" id="w4mode"><button data-m="print">Design có sẵn</button><button data-m="pieces">Mẫu từng mảnh</button></span></div>
+      <div class="grp"><span class="seg" id="w4view"><button data-v="mock" title="Mockup (1)">Mockup</button><button data-v="orig" title="Ảnh gốc (2)">Ảnh gốc</button>
+        <button data-v="cmp" title="So sánh: kéo thanh giữa (3)">So sánh</button></span></div>
+      <div class="grp"><span class="spin" id="spin"></span></div><span style="flex:1"></span>
+      <div class="grp"><button id="dlMock" disabled>⬇ Tải mockup</button></div></div>
+    <div class="w4side"><div id="w4side" class="w4panels"></div>
+      <div class="pnl"><h3>Điều hướng</h3><div class="body"><div class="row"><span class="seg"><button id="w4zo" title="Thu nhỏ (-)">－</button>
+        <button id="w4zp" disabled style="opacity:1;min-width:58px">100%</button><button id="w4zi" title="Phóng to (+)">＋</button></span>
+        <button id="w4fit" title="Vừa khung (0)">Vừa khung</button></div></div></div></div>
+    <div class="w4wrap" id="w4wrap"><div class="w4img" id="w4img"><img id="w4orig" alt=""><div class="w4mock" id="w4mock"><img id="w4live" alt=""></div>
+      <div class="w4cut" id="w4cut"><i></i></div></div><div class="w4msg" id="w4msg"></div></div>
+    <div class="w4status"><span id="w4info"></span><span style="flex:1"></span><span>Lăn: phóng to · Kéo: di chuyển · 0: vừa khung · 1 / 2 / 3: mockup / ảnh gốc / so sánh</span></div>
+  </div>`);
+  const wrap = $('w4wrap'), box = $('w4img'), orig = $('w4orig'), live = $('w4live'), mbox = $('w4mock'), cutEl = $('w4cut');
+  const V = W4[id] = W4[id] || {view: 'mock', cut: 0.5};
+  let z = 1, tx = 0, ty = 0, iw = 0, ih = 0, fitted = true, url = null;
+  const apply = () => { box.style.transform = `translate(${tx}px,${ty}px) scale(${z})`; $('w4zp').textContent = Math.round(z * 100) + '%'; };
+  const fit = () => { if (!iw) return; const w = wrap.clientWidth, h = wrap.clientHeight; z = Math.min(w / iw, h / ih) * 0.96;
+    tx = (w - iw * z) / 2; ty = (h - ih * z) / 2; fitted = true; apply(); };
+  const zoomAt = (k, mx, my) => { const z2 = Math.min(16, Math.max(0.05, z * k)); tx = mx - (mx - tx) * z2 / z; ty = my - (my - ty) * z2 / z; z = z2; fitted = false; apply(); };
+  const size = im => { if (iw || !im.naturalWidth) return; iw = im.naturalWidth; ih = im.naturalHeight;
+    box.style.width = iw + 'px'; box.style.height = ih + 'px'; $('w4info').textContent = `${iw}×${ih} px`; fit(); };
+  live.onload = () => size(live); orig.onload = () => size(orig);
+  const setView = v => { V.view = v; wrap.dataset.view = v; el.querySelectorAll('#w4view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    mbox.style.clipPath = v === 'cmp' ? `inset(0 0 0 ${V.cut * 100}%)` : ''; cutEl.style.left = V.cut * 100 + '%'; };
+  el.querySelectorAll('#w4view button').forEach(b => b.onclick = () => setView(b.dataset.v));
+  setView(V.view);
+  blobUrl(`/templates/${id}/files/original?max=1600`).then(u => orig.src = u).catch(() => {});
+  // drag: the split line in compare view, else pan
+  let drag = null;
+  wrap.addEventListener('pointerdown', e => {
+    if (e.button > 2) return; wrap.setPointerCapture(e.pointerId);
+    drag = {line: V.view === 'cmp' && e.target.closest('.w4cut'), x: e.clientX, y: e.clientY, tx, ty}; wrap.classList.add('drag');
+  });
+  wrap.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (drag.line) { const b = box.getBoundingClientRect(); V.cut = Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)); setView('cmp'); return; }
+    tx = drag.tx + e.clientX - drag.x; ty = drag.ty + e.clientY - drag.y; fitted = false; apply();
+  });
+  const end = () => { drag = null; wrap.classList.remove('drag'); };
+  wrap.addEventListener('pointerup', end); wrap.addEventListener('pointercancel', end);
+  wrap.addEventListener('contextmenu', e => e.preventDefault());
+  wrap.addEventListener('wheel', e => { e.preventDefault(); const b = wrap.getBoundingClientRect();
+    zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - b.left, e.clientY - b.top); }, {passive: false});
+  const mid = k => zoomAt(k, wrap.clientWidth / 2, wrap.clientHeight / 2);
+  $('w4zi').onclick = () => mid(1.25); $('w4zo').onclick = () => mid(0.8); $('w4fit').onclick = fit;
+  new ResizeObserver(() => { if (fitted) fit(); }).observe(wrap);
+  // keys while this view is on screen (one handler at a time)
+  if (window.__w4key) document.removeEventListener('keydown', window.__w4key);
+  window.__w4key = e => {
+    if (!wrap.isConnected) { document.removeEventListener('keydown', window.__w4key); return; }
+    if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement && document.activeElement.tagName)) return;
+    const k = {'1': () => setView('mock'), '2': () => setView('orig'), '3': () => setView('cmp'), '0': fit, '+': () => mid(1.25), '=': () => mid(1.25), '-': () => mid(0.8)}[e.key];
+    if (k && !e.metaKey && !e.ctrlKey) { e.preventDefault(); k(); }
+  };
+  document.addEventListener('keydown', window.__w4key);
+  $('dlMock').onclick = () => { if (url) download(url, `mockup-${id}.png`); };
+  const say = s => $('spin').textContent = s;
+  return {
+    side: $('w4side'), say,
+    mode(m, onChange) { el.querySelectorAll('#w4mode button').forEach(b => { b.classList.toggle('on', b.dataset.m === m); b.onclick = () => onChange(b.dataset.m); }); },
+    mock(blob, note) { const u = URL.createObjectURL(blob); if (url) URL.revokeObjectURL(url); url = u; live.src = u; $('dlMock').disabled = false; say(note || ''); },
+    fail(s) { $('w4msg').textContent = s; $('w4msg').hidden = false; },
+  };
+}
+const W4 = {};  // per template: step 4's view (mockup / photo / compare) and the compare line
+
+// a picture full size over the page; a click or Esc closes it
+async function lightbox(path, caption = '', checker = false) {
+  const box = document.createElement('div'); box.className = 'lbox';
+  box.innerHTML = `<div class="cap">${caption} — đang tải…</div>`;
+  document.body.appendChild(box);
+  const close = () => { box.remove(); document.removeEventListener('keydown', esc); };
+  const esc = e => { if (e.key === 'Escape') close(); };
+  box.onclick = close; document.addEventListener('keydown', esc);
+  try {
+    const im = document.createElement('img');
+    im.src = /^(blob:|data:|https?:)/.test(path) ? path : await blobUrl(path);
+    if (checker) im.className = 'checker-bg';  // a cut-out: its transparency shown
+    box.innerHTML = ''; box.appendChild(im);
+    box.appendChild(Object.assign(document.createElement('div'), {className: 'cap', textContent: `${caption} · bấm hoặc Esc để đóng`}));
+  } catch (e) { box.querySelector('.cap').textContent = 'Lỗi: ' + e.message; }
+}
+
+// every preview picture (step pages' thumbnails, the side previews) opens full size on a click
+const ZOOMABLE = '.thumbs img, .pair img, #prev img';
+document.addEventListener('click', e => {
+  const im = e.target.closest && e.target.closest(ZOOMABLE);
+  if (!im || !im.src || e.target.closest('a')) return;
+  const fig = im.closest('figure');
+  const cap = fig ? (fig.querySelector('figcaption')?.firstChild?.textContent || '').trim()
+                  : (im.closest('#prev') ? (() => { let h = im.parentElement; while (h && h.tagName !== 'H4') h = h.previousElementSibling || h.parentElement?.previousElementSibling; return h ? h.textContent.trim() : ''; })() : '');
+  lightbox(im.dataset.full || im.src, cap, im.classList.contains('checker') || !!im.closest('.checker'));
+});
+
+// step 1: the numbered reference picture - what is sent to the image model (white photo + the cut template + the
+// prompt) and what it drew; step 3's agent reads its labels (fullprint/gridref.py)
+async function gridRefBox(r, el) {
+  const box = document.createElement('section'); box.className = 'panel stack'; box.style.marginTop = '14px';
+  el.appendChild(box);
+  let info;
+  try { info = await api('GET', `/templates/${r.id}/grid-reference`); }
+  catch (e) { box.innerHTML = `<p class="note">Ảnh lưới tham chiếu: ${e.message}</p>`; return; }
+  box.innerHTML = `<h3>Ảnh lưới tham chiếu <span class="small">gửi Codex (0đ) để vẽ người mặc áo in ô đánh số — agent bước 3 đọc nhãn trên ảnh này</span></h3>
+    <div class="thumbs">
+      <figure><figcaption>Ảnh 1: áo trắng</figcaption><div data-f="white"></div></figure>
+      <figure><figcaption>Ảnh 2: template đã cắt</figcaption><div data-f="grid_ref_template"></div></figure>
+      <figure><figcaption>Codex trả về <a href="#" id="grDl">⬇ tải</a></figcaption><div data-f="grid_ref"></div></figure>
+    </div>
+    <label class="small">Ghi chú về ảnh này (bước A: agent đọc ảnh rồi viết — tư thế, vạch ngoài tay áo, chỗ bị che…; thêm vào cuối prompt)
+      <textarea id="grNotes" rows="5" style="width:100%;font-size:12px">${(info.notes || '').replace(/</g, '&lt;')}</textarea></label>
+    <details><summary class="small">Prompt đầy đủ đã gửi</summary><pre style="white-space:pre-wrap;font-size:12px">${info.prompt.replace(/</g, '&lt;')}</pre></details>
+    <div class="row"><button class="btn" id="grGo">${info.reference ? '↻ Tạo lại ảnh lưới' : '＋ Tạo ảnh lưới'} (Codex, 0đ)</button>
+      <span class="small" id="grMsg">${info.white ? '' : 'Cần ảnh áo trắng (bước 1) trước.'}</span></div>`;
+  const sref = await scoreBox(r, 'reference', box, {after: box.querySelector('h3')});
+  const show = () => {
+    for (const n of ['white', 'grid_ref_template', 'grid_ref']) {
+      const slot = box.querySelector(`[data-f="${n}"]`); slot.innerHTML = '';
+      if (n === 'grid_ref' && !info.reference) { slot.innerHTML = '<div class="empty">Chưa tạo.</div>'; continue; }
+      slot.appendChild(img(`/templates/${r.id}/files/${n}?max=400&t=${Date.now()}`));
+    }
+  };
+  show();
+  box.querySelector('#grDl').onclick = async e => { e.preventDefault();
+    if (info.reference) download(await blobUrl(`/templates/${r.id}/files/grid_ref`), `${r.name || r.id}-grid-ref.png`); };
+  const go = box.querySelector('#grGo'), msg = box.querySelector('#grMsg');
+  go.disabled = !info.white;
+  go.onclick = async () => {
+    go.disabled = true; msg.textContent = 'Codex đang vẽ (~1–2 phút)…';
+    try {
+      let job = await api('POST', `/templates/${r.id}/grid-reference`, {notes: box.querySelector('#grNotes').value});
+      while (job.status === 'queued' || job.status === 'running') {
+        await new Promise(res => setTimeout(res, 4000));
+        job = await api('GET', `/jobs/${job.id}`);
+      }
+      if (job.status !== 'done') throw new Error(job.error || job.status);
+      info.reference = true; msg.textContent = `✓ xong (${job.result.s} s)`; show(); sref.reload();
+      go.textContent = '↻ Tạo lại ảnh lưới (Codex, 0đ)';
+    } catch (e) { msg.textContent = 'Lỗi: ' + e.message; }
+    go.disabled = false;
+  };
+}
+
+// a step's score (0..100, >= pass passes) and what still fails - GET /templates/{id}/scores/{step}
+const escH = v => String(v).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+const STEP_VI = {white: 'Bước 1 · áo trắng', reference: 'Ảnh lưới tham chiếu', split: 'Bước 2 · tách mảnh', fit: 'Bước 3 · ghép template'};
+function scoreTag(v, pass = 90) {
+  if (v == null) return '<span class="sc sc-na">–</span>';
+  return `<span class="sc ${v >= pass ? 'sc-ok' : v >= pass - 25 ? 'sc-mid' : 'sc-bad'}">${v}</span>`;
+}
+async function scoreBox(r, step, host, opts = {}) {
+  // one dock for the page; a pill goes once the step that made it is gone (its host left the page)
+  let dock = document.getElementById('scdock');
+  if (!dock) {
+    dock = Object.assign(document.createElement('div'), {id: 'scdock', className: 'scdock'}); document.body.appendChild(dock);
+    setInterval(() => dock.querySelectorAll('.scorebox').forEach(b => { if (!b._host.isConnected) b.remove(); }), 700);
+  }
+  dock.querySelectorAll('.scorebox').forEach(b => { if (!b._host.isConnected || (b._host === host && b._step === step)) b.remove(); });
+  const box = document.createElement('div'); box.className = 'scorebox'; box.title = 'Bấm để xem chi tiết điểm';
+  box._host = host; box._step = step;
+  dock.appendChild(box);
+  let last = null, err = '';
+  const title = STEP_VI[step] || step;
+  const popup = () => {
+    const pop = document.createElement('div'); pop.className = 'scpop';
+    const close = () => { pop.remove(); document.removeEventListener('keydown', esc); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    pop.onclick = e => { if (e.target === pop) close(); }; document.addEventListener('keydown', esc);
+    const s = last || {}, pass = s.pass || 90;
+    const head = `<div class="row"><b>${title}</b> ${scoreTag(s.score, pass)}
+      <span class="small">${err ? 'chưa chấm được: ' + escH(err) : s.score == null ? (s.ok ? 'đạt' : 'chưa đạt') : s.ok ? `đạt (≥ ${pass})` : `chưa đạt (cần ≥ ${pass}${s.pieces ? ' ở mọi mảnh' : ''})`}</span>
+      <span style="flex:1"></span>${s.pieces ? '<button class="btn small" data-k="pr" title="Template đánh số in lên cả áo, tô chỗ bản in lỗi (tím lật, đỏ rách, xanh bóp, vàng giãn)">🔍 Soát bản in</button>' : ''}
+      <button class="btn small" data-k="re">↻ Chấm lại</button><button class="btn small" data-k="x">✕</button></div>`;
+    const pieces = s.pieces ? `<div class="scpieces">${Object.entries(s.pieces).map(([p, v]) =>
+      `<span class="scp" data-piece="${escH(p)}" style="cursor:zoom-in" title="${escH((v.issues || []).join('\n') || 'đạt')}\n(bấm: soát bản in mảnh này)">${PIECE_VI[p] || p} ${scoreTag(v.score, pass)}${v.saved === false ? '<i class="small"> (máy)</i>' : ''}</span>`).join('')}</div>` : '';
+    const issues = (s.issues || []).length ? `<ul class="scissues">${s.issues.slice(0, 30).map(i => `<li>${escH(i)}</li>`).join('')}</ul>`
+      : (last ? '<p class="small">Không còn lỗi.</p>' : '');
+    const rep = s.report ? `<details><summary class="small">Báo cáo của agent</summary><pre style="white-space:pre-wrap;font-size:12px">${escH(s.report)}</pre></details>` : '';
+    pop.innerHTML = `<div class="panel">${head + pieces + issues + rep}</div>`;
+    document.body.appendChild(pop);
+    pop.querySelector('[data-k="x"]').onclick = close;
+    pop.querySelector('[data-k="re"]').onclick = () => { close(); load(); };
+    const pr = pop.querySelector('[data-k="pr"]');
+    if (pr) pr.onclick = () => lightbox(`/templates/${r.id}/print-review`, 'Soát bản in · cả áo');
+    pop.querySelectorAll('.scp[data-piece]').forEach(el => el.onclick = () =>
+      lightbox(`/templates/${r.id}/print-review?piece=${encodeURIComponent(el.dataset.piece)}`, `Soát bản in · ${PIECE_VI[el.dataset.piece] || el.dataset.piece}`));
+  };
+  box.onclick = popup;
+  const load = async () => {
+    if (!box.isConnected && !host.isConnected) return;
+    box.innerHTML = `<b>${title}</b> <span class="small">đang chấm…</span>`;
+    let s; try { s = await api('GET', `/templates/${r.id}/scores/${step}`); err = ''; }
+    catch (e) { err = e.message; last = null; box.innerHTML = `<b>${title}</b> <span class="small">chưa chấm được</span>`; return; }
+    last = s;
+    const pass = s.pass || 90, n = (s.issues || []).length;
+    box.innerHTML = `<b>${title}</b> ${scoreTag(s.score, pass)} <span class="small">${s.ok ? 'đạt' : n ? `${n} lỗi` : 'chưa đạt'} ▸</span>`;
+    if (opts.onScores) opts.onScores(s);
+  };
+  box.reload = load; load();
+  return box;
+}
+
 const VIEW = {
   async white(r, el, prev) {
     // the photo split like a 2D mockup: the garment layer (cut out, transparent around), its shadow and its highlight;
     // the white version is where the light comes from. The next steps split the garment layer into pieces.
     el.innerHTML = `<p class="note">AI đổi áo thành vải trắng trơn (giữ nguyên nếp, form, vị trí) rồi tách ảnh thành các lớp như mockup 2D:
       <b>lớp áo</b> (cắt khỏi nền), <b>shadow</b> (đen, Multiply) và <b>highlight</b> (trắng, Screen). Bước sau tách lớp áo thành từng mảnh.</p>
-      <div class="pair">${['garment', 'shadow', 'highlight'].map(n => `<figure><figcaption>${{garment: 'Lớp áo', shadow: 'Shadow (Multiply)', highlight: 'Highlight (Screen)'}[n]}
-        <a href="#" data-dl="${n}">⬇ tải</a></figcaption><img data-ly="${n}" style="background:${n === 'highlight' ? '#7f7f7f' : n === 'shadow' ? '#fff' : ''}" class="${n === 'garment' ? 'checker' : ''}"></figure>`).join('')}</div>
-      <div class="pair"><figure><figcaption>Ảnh gốc</figcaption></figure><figure><figcaption>Áo trắng (nguồn bóng sáng)</figcaption></figure><figure></figure></div>`;
+      <div class="thumbs">${['garment', 'shadow', 'highlight'].map(n => `<figure><figcaption>${{garment: 'Lớp áo', shadow: 'Shadow (Multiply)', highlight: 'Highlight (Screen)'}[n]}
+        <a href="#" data-dl="${n}">⬇ tải</a></figcaption><img data-ly="${n}" style="background:${n === 'highlight' ? '#7f7f7f' : n === 'shadow' ? '#fff' : ''}" class="${n === 'garment' ? 'checker' : ''}"></figure>`).join('')}
+        <figure data-src="original"><figcaption>Ảnh gốc</figcaption></figure><figure data-src="white"><figcaption>Áo trắng (nguồn bóng sáng)</figcaption></figure></div>`;
     const urls = {};
     for (const n of ['garment', 'shadow', 'highlight']) {
       try { urls[n] = await blobUrl(`/templates/${r.id}/files/${n}`); el.querySelector(`img[data-ly="${n}"]`).src = urls[n]; }
@@ -358,11 +1218,13 @@ const VIEW = {
     }
     el.querySelectorAll('a[data-dl]').forEach(a => a.onclick = e => { e.preventDefault();
       if (urls[a.dataset.dl]) download(urls[a.dataset.dl], `${r.name || r.id}-${a.dataset.dl}.png`); });
-    const fs = el.querySelectorAll('.pair')[1].querySelectorAll('figure');
-    fs[0].appendChild(img(`/templates/${r.id}/files/original?max=1000`)); fs[1].appendChild(img(`/templates/${r.id}/files/white?max=1000`));
+    for (const n of ['original', 'white'])
+      el.querySelector(`figure[data-src="${n}"]`).appendChild(img(`/templates/${r.id}/files/${n}?max=400`));
     const w = document.createElement('div'); w.className = 'checker'; w.style.borderRadius = '8px';
     const g = document.createElement('img'); w.appendChild(g); if (urls.garment) g.src = urls.garment;
     prevBox(prev, 'Lớp áo (đã tách nền)', w);
+    scoreBox(r, 'white', el);
+    gridRefBox(r, el);
   },
   async split(r, el, prev) {
     // the editor shows the pieces as layers on its left (eye, download, + new piece); this page keeps the previews
@@ -389,8 +1251,9 @@ const VIEW = {
       try { mk.src = await blobUrl(`/templates/${r.id}/preview?overlay=checker&maxSize=800&version=draft&v=${v}`); } catch (e) {}
       $('pvs').textContent = '';
     };
+    const ssc = await scoreBox(r, 'split', el);
     onSelected = p => { st.sel = p; showCut(); };
-    onSaved = refresh; refresh();
+    onSaved = () => { refresh(); ssc.reload(); }; refresh();
   },
   async fit(r, el, prev) {
     // the print template laid on the photo, piece by piece: the template's piece (seams, numbered grid) is the
@@ -407,9 +1270,17 @@ const VIEW = {
       Máy đã đặt sẵn lưới; lưu xong mọi design của template này (bước 4) áp đúng theo lưới.</p>
       <div class="tbar"><div class="pchips" id="fchips">${order.map(p => `<button data-p="${p}">${PIECE_VI[p] || p}</button>`).join('')}</div></div>
       <div class="panel" id="fwarp" style="height:calc(100vh - 210px);min-height:480px"></div>`;
+    // the playground takes all the height left below it (whatever sits above: the note, the piece chips)
+    const fitH = () => { const w = $('fwarp'); if (!w) return window.removeEventListener('resize', fitH);
+      w.style.height = Math.max(480, innerHeight - w.getBoundingClientRect().top - 12) + 'px'; };
+    window.addEventListener('resize', fitH); requestAnimationFrame(fitH);
+    const fsc = await scoreBox(r, 'fit', el, {after: el.querySelector('p.note'), onScores: s => {
+      el.querySelectorAll('#fchips [data-p]').forEach(b => { const v = (s.pieces || {})[b.dataset.p];
+        b.innerHTML = `${PIECE_VI[b.dataset.p] || b.dataset.p} ${v ? scoreTag(v.score, s.pass) : ''}`; });
+    }});
     const live = document.createElement('img');
     prevBox(prev, 'Template trên áo <span class="spin" id="spin"></span>', live);
-    const body = () => ({templateId: r.id, design: {mode: 'printFile', image: `print-template:${kind}/structure.jpg`, kind}});
+    const body = () => ({templateId: r.id, design: {mode: 'printFile', image: `print-template:${kind}/numbered.jpg`, kind}});
     let seq = 0;
     async function overview() {
       const my = ++seq; $('spin').textContent = 'đang vẽ…';
@@ -420,7 +1291,7 @@ const VIEW = {
     let ed = null;
     function openPiece() {
       el.querySelectorAll('#fchips [data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === F.sel));
-      ed = AopFitGrid.open($('fwarp'), {api, blobUrl, templateId: r.id, piece: F.sel, title: PIECE_VI[F.sel] || F.sel, onSaved: overview});
+      ed = AopFitGrid.open($('fwarp'), {api, blobUrl, templateId: r.id, piece: F.sel, title: PIECE_VI[F.sel] || F.sel, onSaved: () => { overview(); fsc.reload(); }});
     }
     el.querySelectorAll('#fchips [data-p]').forEach(b => b.onclick = () => {
       if (b.dataset.p === F.sel) return;
@@ -430,371 +1301,118 @@ const VIEW = {
     openPiece(); overview();
   },
   async design(r, el, prev) {
-    // two ways to design: one file over the printer's template (each piece takes its box of it), or piece by piece
+    // a test bench laid out like step 2's editor: the options bar, the list on the left, the mockup in a zoom / pan
+    // canvas. Two ways to test: a ready design of the template, or a sample pattern piece by piece
     const mode = DM[r.id] = DM[r.id] || 'print';
-    el.innerHTML = `<div class="seg" id="dmode" role="tablist"><button data-m="print" class="${mode === 'print' ? 'on' : ''}">Theo template in</button>
-      <button data-m="pieces" class="${mode === 'pieces' ? 'on' : ''}">Từng mảnh</button></div><div class="stack" id="dbody" style="gap:12px"></div>`;
-    el.querySelectorAll('#dmode button').forEach(b => b.onclick = () => { if (DM[r.id] === b.dataset.m) return;
-      DM[r.id] = b.dataset.m; prev.innerHTML = ''; VIEW.design(r, el, prev); });
-    await VIEW[mode === 'print' ? 'designPrint' : 'designPieces'](r, $('dbody'), prev);
+    el.innerHTML = `<p class="note">Thử ghép design lên mockup để so độ khớp: chọn ở cột trái. Ảnh lăn để phóng to, kéo để di chuyển;
+      <b>So sánh</b> kéo thanh giữa ảnh gốc và mockup.</p>`;
+    const W = ws4(el, r.id);
+    W.mode(mode, m => { if (DM[r.id] === m) return; DM[r.id] = m; prev.innerHTML = ''; VIEW.design(r, el, prev); });
+    await VIEW[mode === 'print' ? 'designPrint' : 'designPieces'](r, W, prev);
   },
-  async designPrint(r, el, prev) {
-    // the printer's template (12000 x 6000 px, one box per piece): drop ONE design file on it, every piece of the photo
-    // prints from its own box (the server crops it: design mode printFile)
-    if (!r.published) { el.innerHTML = '<p class="note">Chưa có lớp nào để thiết kế (bước tách mảnh chưa xong).</p>'; return; }
+  async designPrint(r, W, prev) {
+    // a ready design of the template (the library, or the numbered squares) on this mockup to compare the fit (the
+    // server crops each piece's box: design mode printFile)
+    if (!r.published) return W.fail('Chưa có mảnh nào (bước tách mảnh chưa xong).');
     let info;
     try { info = await api('GET', `/templates/${r.id}/print-template`); }
-    catch (e) { el.innerHTML = `<p class="note err-note">Chưa có template in: ${e.message}</p>`; return; }
-    const kind = info.kind, spec = info.spec, [CW, CH] = spec.canvas, crops = info.crops;
-    // the template is the structure (piece boxes, seams, grid, the printer's frame); a design is one image of its
-    // whole canvas, from the library (print-designs, any number per template) or a file dropped here
-    const S = PT[r.id] = PT[r.id] || {design: null, show: {seams: true, grid: false, guide: false}, sel: null};
-    if (S.design && S.design.lib && S.design.kind !== kind) S.design = null;
-    const order = Object.keys(crops);
-    if (!S.sel || !crops[S.sel]) S.sel = order[0];
-    const has = f => spec.files.includes(f);
-    el.innerHTML = `<p class="note">Template <b>${spec.name}</b> là khung cấu trúc ${CW}×${CH}: mỗi mảnh của áo lấy đúng phần của nó (khung xanh).
-      Kéo một design trong <b>thư viện</b> bên dưới, hoặc file design từ máy, thả vào khung.</p>
-      <div class="tbar">
-        <span>Template: <b>${spec.name || kind}</b></span>
-        <span class="sep"></span>
-        <button id="pPick">Chọn file…</button><input type="file" id="pFile" accept="image/*" hidden>
-        <button id="pClear">Bỏ design</button>
-        <button id="pSave" title="Lưu design đang dùng vào thư viện của template này">＋ Lưu vào thư viện</button>
-        <span class="sep"></span>
-        <button data-o="seams" ${has('seams.png') ? '' : 'disabled'}>Đường may</button>
-        <button data-o="grid" ${has('grid.png') ? '' : 'disabled'}>Lưới số</button>
-        <button data-o="guide" ${has('guide.png') ? '' : 'disabled'}>Khung nhà in</button>
-        <span class="sp"></span>
-        <button id="pOut" class="primary" title="File in đúng khổ template (không có lớp hướng dẫn)">⬇ File in ${CW}×${CH}</button>
-      </div>
-      <div class="pstage" id="pst"><canvas id="pcv"></canvas><div class="hint" id="phint"><span>Thả file design vào đây</span></div></div>
-      <div class="pchips" id="pchips"><span class="small">Mảnh:</span>${order.map(p => `<button data-p="${p}">${PIECE_VI[p] || p}</button>`).join('')}
-        <span class="sp" style="flex:1"></span><a href="#/t/${r.id}/fit" title="Kéo lưới template cho khớp áo (bước 3)">⊞ Chỉnh ghép template</a></div>
-      <div class="panel stack"><p class="cap">Thư viện design · ${spec.name}</p><div class="libs" id="libs"></div></div>
-      <div class="panel stack"><div class="row" style="margin:0"><p class="cap" style="flex:1">Mockup cùng template · ${spec.name}</p>
-        <button id="pAll" class="primary">Áp design cho tất cả mockup</button><button id="pAllDl" disabled>⬇ Tải tất cả</button></div>
-        <div class="libs" id="allOut"><span class="small">Design đang chọn sẽ được áp lên mọi mockup đã ghép template này.</span></div></div>
-      <div class="tool-slot" id="toolSlot"></div>`;
-    const live = document.createElement('img');
-    prevBox(prev, 'Live preview <span class="spin" id="spin"></span>', live);
-    const tools = document.createElement('div'); tools.className = 'stack';
-    tools.innerHTML = `<div class="row"><a href="#" id="dlMock">⬇ Tải mockup</a></div>`; prev.appendChild(tools);
-    const loadImg = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = src; });
-    const over = {};
-    for (const n of ['seams', 'grid', 'guide']) if (has(n + '.png'))
-      blobUrl(`/print-templates/${kind}/files/${n}.png`).then(loadImg).then(im => { over[n] = im; draw(); }).catch(() => {});
-    const thumb = id => LIBIM[id] || (LIBIM[id] = blobUrl(`/print-designs/${id}/image?small=1`).then(loadImg));
-    const designIm = async () => !S.design ? null : S.design.lib ? thumb(S.design.lib) : S.design.im;
-    let lib = [];
-    async function loadLib() {
-      try { lib = await api('GET', `/print-designs?kind=${encodeURIComponent(kind)}`); } catch (e) { lib = []; }
-      const box = $('libs');
-      box.innerHTML = lib.length ? lib.map(d => `<div class="d" draggable="true" data-id="${d.id}" title="Bấm hoặc kéo vào khung">
-        <img data-t="${d.id}"><div class="n">${d.name}</div><button class="x" data-x="${d.id}" title="Xoá khỏi thư viện">✕</button></div>`).join('')
-        : '<span class="small">Chưa có design nào cho template này — thả file vào khung rồi bấm “＋ Lưu vào thư viện”.</span>';
-      box.querySelectorAll('.d').forEach(c => {
-        thumb(c.dataset.id).then(im => c.querySelector('img').src = im.src).catch(() => {});
-        c.onclick = e => { if (e.target.dataset.x) return; useLib(c.dataset.id); };
-        c.ondragstart = e => { e.dataTransfer.setData('text/aop-design', c.dataset.id); e.dataTransfer.effectAllowed = 'copy'; };
-      });
-      box.querySelectorAll('[data-x]').forEach(b => b.onclick = async () => {
-        const d = lib.find(x => x.id === b.dataset.x); if (!confirm(`Xoá design “${d ? d.name : b.dataset.x}” khỏi thư viện?`)) return;
-        try { await api('DELETE', `/print-designs/${b.dataset.x}`); } catch (e) { alert(e.message); return; }
-        if (S.design && S.design.lib === b.dataset.x) { S.design = null; changed(); }
-        loadLib();
-      });
-      markLib();
-    }
-    const markLib = () => $('libs').querySelectorAll('.d').forEach(c => c.classList.toggle('on', !!S.design && S.design.lib === c.dataset.id));
-    function useLib(id) { const d = lib.find(x => x.id === id); if (!d) return; S.design = {lib: id, kind, name: d.name}; changed(); }
-    // where the design lands on the canvas: stretched when it has the canvas's shape, else covering it, centred
-    const fitRect = im => { const a = im.width / im.height, A = CW / CH;
-      if (Math.abs(a / A - 1) < 0.03) return [0, 0, CW, CH];
-      const k = Math.max(CW / im.width, CH / im.height), w = im.width * k, h = im.height * k; return [(CW - w) / 2, (CH - h) / 2, w, h]; };
-    const cv = $('pcv'), g = cv.getContext('2d');
-    let queued = false;
-    function draw() { if (queued) return; queued = true; requestAnimationFrame(async () => { queued = false; await drawNow(); }); }
-    async function drawNow() {
-      if (!cv.isConnected) return;  // the page moved on (another step / template)
-      const W = cv.parentElement.clientWidth, dpr = devicePixelRatio || 1, H = Math.round(W * CH / CW);
-      cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
-      const k = W / CW; g.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
-      g.fillStyle = '#181818'; g.fillRect(0, 0, CW, CH);
-      for (const pc of Object.values(spec.pieces)) { const [x, y, w, h] = pc.box; g.fillStyle = '#bdbdbd'; g.fillRect(x, y, w, h); }
-      const im = await designIm().catch(() => null);
-      if (!cv.isConnected) return;
-      if (im) {
-        const [x, y, w, h] = fitRect(im);
-        g.save(); g.beginPath(); for (const pc of Object.values(spec.pieces)) g.rect(...pc.box); g.clip(); g.drawImage(im, x, y, w, h); g.restore();
-      }
-      for (const n of ['guide', 'grid', 'seams']) if (S.show[n] && over[n]) g.drawImage(over[n], 0, 0, CW, CH);
-      g.font = '600 120px system-ui, sans-serif'; g.textBaseline = 'top';
-      for (const p of order) {
-        const [x, y, w, h] = crops[p], on = p === S.sel;
-        g.lineWidth = on ? 28 : 14; g.strokeStyle = on ? '#2f80ed' : 'rgba(47,128,237,.6)'; g.setLineDash(on ? [] : [60, 40]); g.strokeRect(x, y, w, h); g.setLineDash([]);
-        const label = PIECE_VI[p] || p, tw = g.measureText(label).width;
-        g.fillStyle = on ? '#1d6fd6' : 'rgba(0,0,0,.65)'; g.fillRect(x, y - 150 < 0 ? y : y - 150, tw + 50, 150);
-        g.fillStyle = '#fff'; g.fillText(label, x + 25, (y - 150 < 0 ? y : y - 150) + 18);
-      }
-      $('phint').hidden = !!S.design; $('pSave').disabled = !(S.design && S.design.file); markLib();
-      el.querySelectorAll('[data-o]').forEach(b => b.classList.toggle('on', !!S.show[b.dataset.o]));
-      el.querySelectorAll('#pchips [data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === S.sel));
-    }
-    new ResizeObserver(draw).observe(cv.parentElement);
-    // the design the server renders: a library one by id (it reads it itself), a dropped file as a smaller JPEG (once)
-    async function body() {
-      if (!S.design) return null;
-      let image;
-      if (S.design.lib) image = `print-design:${S.design.lib}`;
-      else {
-        if (!S.design.small) { const im = S.design.im, k = Math.min(1, 4800 / im.width), c = document.createElement('canvas');
-          c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-          S.design.small = c.toDataURL('image/jpeg', 0.9); }
-        image = S.design.small;
-      }
-      // where the image lies on the canvas (a file not of its shape: as drawn on the stage); the server fits each
-      // piece of the photo to the template's seam outline itself
-      const im = await designIm(), [fx, fy, fw, fh] = im ? fitRect(im) : [0, 0, CW, CH];
-      return {templateId: r.id, design: {mode: 'printFile', image, kind, place: [fx / CW, fy / CH, fw / CW, fh / CH]}};
-    }
-    let timer = null, seq = 0, liveUrl = null;
+    catch (e) { return W.fail(`Chưa có template in: ${e.message}`); }
+    const kind = info.kind, spec = info.spec, S = PT[r.id] = PT[r.id] || {design: null};
+    W.side.innerHTML = `<div class="pnl grow"><h3>Design · ${spec.name || kind}</h3><div class="w4list" id="libs"><span class="small">đang tải…</span></div></div>`;
+    const chosen = document.createElement('img'); chosen.style.cssText = 'width:100%;border-radius:8px;background:#181818';
+    prevBox(prev, 'Design đang chọn', chosen);
+    let designs = [];
+    try { designs = await api('GET', `/print-designs?kind=${encodeURIComponent(kind)}`); } catch (e) {}
+    const lib = [{id: '@numbered', name: 'Ô số (test)', src: `print-template:${kind}/numbered.jpg`, thumb: `/print-templates/${kind}/files/numbered.jpg`},
+      ...designs.map(d => ({id: d.id, name: d.name, src: `print-design:${d.id}`, thumb: `/print-designs/${d.id}/image?small=1`}))];
+    if (!S.design || !lib.some(d => d.id === S.design)) S.design = (lib[1] || lib[0]).id;
+    const box = $('libs');
+    box.innerHTML = lib.map(d => `<div class="w4row" data-id="${d.id}" title="Bấm để thử"><img class="th2"><span class="nm">${d.name}</span></div>`).join('')
+      + `<a class="w4row add" id="libAdd" href="#/designs/${kind}" title="Mở trang Quản lý design để tạo design mới cho template này"><span class="th2">＋</span><span class="nm">Thêm design</span></a>`;
+    // a new, empty design on the manager page (same kind, so showDesigns keeps this state)
+    $('libAdd').onclick = () => Object.assign(DMS, {kind, editing: null, name: '', slots: {}, removed: {}});
+    const thumb = d => LIBIM[d.thumb] = LIBIM[d.thumb] || blobUrl(d.thumb);
+    box.querySelectorAll('.w4row[data-id]').forEach(c => {
+      const d = lib.find(x => x.id === c.dataset.id);
+      thumb(d).then(u => c.querySelector('img').src = u).catch(() => {});
+      c.onclick = () => { S.design = d.id; mark(); preview(); };
+    });
+    const mark = () => { box.querySelectorAll('.w4row[data-id]').forEach(c => c.classList.toggle('on', c.dataset.id === S.design));
+      const d = lib.find(x => x.id === S.design); if (d) thumb(d).then(u => chosen.src = u).catch(() => {}); };
+    let seq = 0;
     async function preview() {
-      const my = ++seq, b = await body();
-      if (!b) { live.removeAttribute('src'); $('spin').textContent = 'chưa có design — chọn trong thư viện hoặc thả file'; return; }
-      $('spin').textContent = 'đang cập nhật…';
+      const my = ++seq, d = lib.find(x => x.id === S.design);
+      W.say('đang vẽ…');
       try {
-        const res = await api('POST', '/render', b, true), u = URL.createObjectURL(await res.blob());
-        if (my !== seq) return; if (liveUrl) URL.revokeObjectURL(liveUrl); liveUrl = u; live.src = u;
-        $('spin').textContent = `${Math.round(+res.headers.get('X-Render-Ms'))} ms`;
-      } catch (e) { if (my === seq) $('spin').textContent = e.message; }
+        const res = await api('POST', '/render', {templateId: r.id, version: 'draft', design: {mode: 'printFile', image: d.src, kind}}, true);
+        const b = await res.blob(); if (my !== seq) return;
+        W.mock(b, `${Math.round(+res.headers.get('X-Render-Ms'))} ms`);
+      } catch (e) { if (my === seq) W.say(e.message); }
     }
-    const changed = () => { draw(); clearTimeout(timer); timer = setTimeout(preview, 250); };
-    async function setFile(f) {
-      if (!f || !f.type.startsWith('image/')) return;
-      $('spin').textContent = 'đang đọc file…';
-      const url = URL.createObjectURL(f), im = await loadImg(url).catch(() => null);
-      if (!im) { $('spin').textContent = 'không đọc được ảnh này'; return; }
-      if (S.design && S.design.url) URL.revokeObjectURL(S.design.url);
-      S.design = {file: f, url, im, name: f.name};
-      if (Math.abs(im.width / im.height / (CW / CH) - 1) >= 0.03)
-        $('spin').textContent = `file ${im.width}×${im.height} khác tỉ lệ template — đã phủ kín, căn giữa`;
-      changed();
-    }
-    const st = $('pst');
-    st.ondragover = e => { e.preventDefault(); st.classList.add('over'); }; st.ondragleave = () => st.classList.remove('over');
-    st.ondrop = e => { e.preventDefault(); st.classList.remove('over'); const id = e.dataTransfer.getData('text/aop-design');
-      if (id) useLib(id); else setFile(e.dataTransfer.files[0]); };
-    cv.onclick = e => { const rc = cv.getBoundingClientRect(), x = (e.clientX - rc.left) / rc.width * CW, y = (e.clientY - rc.top) / rc.height * CH;
-      const hit = order.find(p => { const [bx, by, bw, bh] = crops[p]; return x >= bx && x <= bx + bw && y >= by && y <= by + bh; });
-      if (hit) { S.sel = hit; draw(); } };
-    $('pPick').onclick = () => $('pFile').click(); $('pFile').onchange = e => setFile(e.target.files[0]);
-    // a full-size canvas of the current design (the file placed as on the stage, white where it does not reach)
-    async function fullCanvas() {
-      const im0 = S.design.lib ? await blobUrl(`/print-designs/${S.design.lib}/image`).then(loadImg) : S.design.im;
-      const c = document.createElement('canvas'); c.width = CW; c.height = CH; const gg = c.getContext('2d');
-      gg.fillStyle = '#fff'; gg.fillRect(0, 0, CW, CH); gg.imageSmoothingQuality = 'high'; gg.drawImage(im0, ...fitRect(im0)); return c;
-    }
-    $('pSave').onclick = async () => {
-      if (!(S.design && S.design.file)) return;
-      const name = prompt('Tên design trong thư viện:', S.design.name.replace(/\.[^.]+$/, '')); if (name === null) return;
-      $('spin').textContent = 'đang lưu vào thư viện…'; $('pSave').disabled = true;
-      try {
-        const d = await api('POST', '/print-designs', {kind, name, image: (await fullCanvas()).toDataURL('image/jpeg', 0.92)});
-        S.design = {lib: d.id, kind, name: d.name}; await loadLib(); changed(); $('spin').textContent = '✓ đã lưu vào thư viện';
-      } catch (e) { $('spin').textContent = 'Lỗi: ' + e.message; draw(); }
-    };
-    $('pClear').onclick = () => { S.design = null; changed(); };
-    el.querySelectorAll('[data-o]').forEach(b => b.onclick = () => { S.show[b.dataset.o] = !S.show[b.dataset.o]; draw(); });
-    el.querySelectorAll('#pchips [data-p]').forEach(b => b.onclick = () => { S.sel = b.dataset.p; draw(); });
-    $('dlMock').onclick = e => { e.preventDefault(); if (liveUrl) download(liveUrl, `mockup-${r.id}.png`); };
-    $('pOut').onclick = async () => {  // the print file: the design at the template's size, white where it does not reach
-      if (!S.design) { $('spin').textContent = 'chưa có design'; return; }
-      if (S.design.file && S.design.im.width === CW && S.design.im.height === CH) { download(S.design.url, S.design.name); return; }
-      $('spin').textContent = `đang tạo file in ${CW}×${CH}…`;
-      const c = await fullCanvas();
-      c.toBlob(b => { download(URL.createObjectURL(b), `${r.name || r.id}-${kind}-print.png`); $('spin').textContent = 'file in xong'; }, 'image/png');
-    };
-    // the same design on every mockup of this template (each fitted in step 3): its own crops of the design
-    let allUrls = [];
-    $('pAll').onclick = async () => {
-      if (!S.design) { $('spin').textContent = 'chưa có design'; return; }
-      await loadRuns();
-      const same = runs.filter(x => x.published && x.printKind === kind), out = $('allOut');
-      out.innerHTML = same.map(x => `<div class="d" data-r="${x.id}"><img><div class="n">${x.name || x.id}</div></div>`).join('') || '<span class="small">Không có mockup nào khác.</span>';
-      allUrls.forEach(u => URL.revokeObjectURL(u.url)); allUrls = []; $('pAllDl').disabled = true;
-      const b0 = await body();
-      for (const x of same) {
-        const card = out.querySelector(`[data-r="${x.id}"]`);
-        card.querySelector('.n').textContent = (x.name || x.id) + ' · đang vẽ…';
-        try {
-          const res = await api('POST', '/render', {templateId: x.id, design: b0.design, version: 'draft'}, true);
-          const u = URL.createObjectURL(await res.blob()); allUrls.push({url: u, name: `mockup-${x.name || x.id}.png`});
-          card.querySelector('img').src = u; card.querySelector('.n').textContent = x.name || x.id;
-          card.onclick = () => download(u, `mockup-${x.name || x.id}.png`); card.title = 'Bấm để tải';
-        } catch (e) { card.querySelector('.n').textContent = (x.name || x.id) + ' · lỗi: ' + e.message; }
-      }
-      $('pAllDl').disabled = !allUrls.length;
-    };
-    $('pAllDl').onclick = async () => { for (const u of allUrls) { download(u.url, u.name); await new Promise(ok => setTimeout(ok, 300)); } };
-    draw(); preview(); loadLib();
+    mark(); preview();
   },
-  async designPieces(r, el, prev) {
-    // layers listed on top (drop a design on one); the chosen layer's flat print area below (drag = move, wheel = size);
-    // the live preview on the right, re-rendered a moment after every change
+  async designPieces(r, W, prev) {
+    // a sample pattern on each piece (pick a piece, then a pattern) to compare how the pieces take a design
     let t = null;
     try { t = await api('GET', `/templates/${r.id}`); } catch (e) {}
     const layers = t ? t.layers.filter(l => l.printable && l.mesh && l.mesh.rest) : [];
-    if (!r.published || !layers.length) { el.innerHTML = '<p class="note">Chưa có lớp nào để thiết kế (bước tách lớp chưa xong).</p>'; return; }
-    const P = PG[r.id] = PG[r.id] || {sel: layers[0].piece, color: '#ffffff', pieces: {}};
+    if (!r.published || !layers.length) return W.fail('Chưa có mảnh nào (bước tách mảnh chưa xong).');
+    const P = PG[r.id] = PG[r.id] || {sel: layers[0].piece, pieces: {}};
     const shape = {};
     for (const l of layers) {
       const rest = l.mesh.rest, xs = rest.map(q => q[0]), ys = rest.map(q => q[1]);
-      const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0 || 1, h = Math.max(...ys) - y0 || 1;
-      shape[l.piece] = {w, h, loop: (l.mesh.boundary || []).map(i => [(rest[i][0] - x0) / w, (rest[i][1] - y0) / h])};
-      P.pieces[l.piece] = P.pieces[l.piece] || {src: null, scale: 1, rot: 0, dx: 0, dy: 0, tile: false};
+      shape[l.piece] = {w: Math.max(...xs) - Math.min(...xs) || 1, h: Math.max(...ys) - Math.min(...ys) || 1};
+      P.pieces[l.piece] = P.pieces[l.piece] || {src: null};
     }
     if (!shape[P.sel]) P.sel = layers[0].piece;
-    let layerFiles = [];
+    const keys = Object.keys(SAMPLES);
+    if (!layers.some(l => P.pieces[l.piece].src)) layers.forEach(l => P.pieces[l.piece].src = SAMPLES['Hoa']);
+    W.side.innerHTML = `<div class="pnl"><h3>Mảnh</h3><div class="w4list" id="chips">${layers.map(l => `<div class="w4row" data-p="${l.piece}">
+        <span class="th checker"><img data-c="${l.piece}"></span><span class="nm">${PIECE_VI[l.piece] || l.piece}</span><i class="des"></i></div>`).join('')}</div></div>
+      <div class="pnl grow"><h3>Mẫu cho mảnh đang chọn</h3><div class="body">
+        <div class="sw" id="swatches">${keys.map(k => `<img src="${SAMPLES[k]}" title="${k}" data-s="${k}">`).join('')}</div>
+        <button id="cAll">Cùng mẫu cho mọi mảnh</button><button id="cMix">Mỗi mảnh một mẫu</button><button id="cClear">Bỏ mẫu mảnh này</button></div></div>`;
+    const side = W.side;
+    const selIm = document.createElement('img'); selIm.className = 'checker'; selIm.style.cssText = 'width:100%;border-radius:8px';
+    const selCap = prevBox(prev, 'Mảnh đang chọn', selIm);
+    let layerFiles = [];  // each row shows its piece (the cut-out of the photo)
     try { layerFiles = await api('GET', `/templates/${r.id}/layers`); } catch (e) {}
-    const fileOf = p => layerFiles.includes(p) ? p : layerFiles.includes(p.replace(/[LR]\d*$/, '')) ? p.replace(/[LR]\d*$/, '') : null;
-    el.innerHTML = `<p class="note">Kéo một mẫu (hoặc file ảnh từ máy) thả vào lớp nào thì lớp đó nhận thiết kế. Bấm một lớp để chỉnh:
-      kéo hình để dời, lăn chuột để phóng to/nhỏ.</p>
-      <div class="chips" id="chips">${layers.map(l => `<div class="chip" data-p="${l.piece}"><div class="th checker"><img data-c="${l.piece}"><i class="des"></i></div>${PIECE_VI[l.piece] || l.piece}</div>`).join('')}</div>
-      <div class="panel work">
-        <div class="stage checker" id="stageBox"><canvas id="stage"></canvas></div>
-        <div class="inspector">
-          <div class="row"><b id="selName"></b></div>
-          <div class="ctl"><span>Cỡ</span><input type="range" id="cScale" min="0.2" max="4" step="0.01"><span id="vScale"></span>
-            <span>Xoay</span><input type="range" id="cRot" min="-180" max="180" step="1"><span id="vRot"></span></div>
-          <label class="row small"><input type="checkbox" id="cTile"> lặp lại hình (seamless)</label>
-          <div class="row"><button id="cReset">Đặt lại</button><button id="cClear">Bỏ hình</button></div>
-          <div class="row"><button id="cAll">Áp cho mọi lớp</button><button id="cMix">Mỗi lớp một mẫu</button></div>
-          <div class="row"><button id="cWarp" class="primary" title="Kéo các điểm lưới trên ảnh để design uốn theo bề mặt áo">⊞ Lưới: uốn theo bề mặt</button></div>
-          <div class="row" style="margin-top:10px"><b>Mẫu</b><span class="small">kéo thả vào lớp, hoặc bấm</span></div>
-          <div class="sw" id="swatches">${Object.keys(SAMPLES).map(k => `<img src="${SAMPLES[k]}" title="${k}" data-s="${k}" draggable="true">`).join('')}</div>
-          <label class="row small">Ảnh của bạn <input type="file" id="cFile" accept="image/*" style="width:180px"></label>
-        </div>
-      </div>
-      <!-- slot for the tool panels that sit under the design (e.g. the warp grid editor): append .panel blocks to #toolSlot -->
-      <div class="tool-slot" id="toolSlot"></div>`;
-    const live = document.createElement('img');
-    prevBox(prev, 'Live preview <span class="spin" id="spin"></span>', live);
-    const tools = document.createElement('div'); tools.className = 'stack'; tools.innerHTML = `<div class="row">Màu áo <input type="color" id="pcolor" value="${P.color}">
-      <a href="#" id="dlMock">⬇ Tải mockup</a></div><div class="row"><button id="pprint">Ra file in từng lớp</button></div><div id="pout" class="links"></div>`;
-    prev.appendChild(tools);
-    for (const l of layers) { const f = fileOf(l.piece), im = el.querySelector(`img[data-c="${l.piece}"]`);
+    for (const l of layers) { const f = layerFiles.includes(l.piece) ? l.piece : null, im = side.querySelector(`img[data-c="${l.piece}"]`);
       if (f && im) blobUrl(`/templates/${r.id}/layers/${f}?crop=1`).then(u => im.src = u).catch(() => {}); }
     const imgs = {};
     const load = src => imgs[src] || (imgs[src] = new Promise(ok => { const im = new Image(); im.onload = () => ok(im); im.src = src; }));
-    async function compose(piece, W) {
-      const st = P.pieces[piece], sh = shape[piece], H = Math.max(1, Math.round(W * sh.h / sh.w));
-      const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
-      g.fillStyle = P.color; g.fillRect(0, 0, W, H);
-      if (!st.src) return c;
-      const im = await load(st.src);
-      g.save(); g.translate(W / 2 + st.dx * W, H / 2 + st.dy * H); g.rotate(st.rot * Math.PI / 180);
-      const k = Math.max(W / im.width, H / im.height) * st.scale;
-      if (st.tile) {
-        const tw = im.width * k, th = im.height * k, pat = document.createElement('canvas'); pat.width = tw; pat.height = th;
-        pat.getContext('2d').drawImage(im, 0, 0, tw, th);
-        g.fillStyle = g.createPattern(pat, 'repeat'); g.translate(-tw / 2, -th / 2); const R = Math.hypot(W, H) * 2; g.fillRect(-R, -R, 2 * R, 2 * R);
-      } else g.drawImage(im, -im.width * k / 2, -im.height * k / 2, im.width * k, im.height * k);
-      g.restore(); return c;
-    }
-    const cv = $('stage'), ctx = cv.getContext('2d');
-    let stageQueued = false;  // one stage redraw per frame (a drag / slider fires many events per frame)
-    function drawStage() { if (stageQueued) return; stageQueued = true; requestAnimationFrame(() => { stageQueued = false; drawStageNow(); }); }
-    async function drawStageNow() {
-      const sh = shape[P.sel], maxW = Math.min(620, cv.parentElement.clientWidth - 20), maxH = Math.max(360, window.innerHeight - 330);
-      const k = Math.min(maxW / sh.w, maxH / sh.h), W = Math.round(sh.w * k), H = Math.round(sh.h * k);
-      cv.width = W; cv.height = H; ctx.clearRect(0, 0, W, H);
-      const art = await compose(P.sel, W), path = () => { ctx.beginPath(); sh.loop.forEach(([u, v], i) => i ? ctx.lineTo(u * W, v * H) : ctx.moveTo(u * W, v * H)); ctx.closePath(); };
-      ctx.save(); ctx.globalAlpha = 0.22; ctx.drawImage(art, 0, 0); ctx.globalAlpha = 1; path(); ctx.clip(); ctx.drawImage(art, 0, 0); ctx.restore();
-      path(); ctx.lineWidth = 2; ctx.strokeStyle = '#2563eb'; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+    async function compose(piece, w) {  // the pattern covering the piece's flat box, centred
+      const sh = shape[piece], h = Math.max(1, Math.round(w * sh.h / sh.w)), c = document.createElement('canvas');
+      c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+      const im = await load(P.pieces[piece].src), k = Math.max(w / im.width, h / im.height);
+      g.drawImage(im, (w - im.width * k) / 2, (h - im.height * k) / 2, im.width * k, im.height * k); return c;
     }
     function syncUi() {
-      const st = P.pieces[P.sel];
-      el.querySelectorAll('.chip').forEach(c => { c.classList.toggle('on', c.dataset.p === P.sel);
-        const s = P.pieces[c.dataset.p].src; c.querySelector('.des').style.backgroundImage = s ? `url(${s})` : 'none'; });
-      $('selName').textContent = PIECE_VI[P.sel] || P.sel;
-      $('cScale').value = st.scale; $('vScale').textContent = Math.round(st.scale * 100) + '%';
-      $('cRot').value = st.rot; $('vRot').textContent = st.rot + '°'; $('cTile').checked = st.tile;
+      side.querySelectorAll('.w4row[data-p]').forEach(c => { c.classList.toggle('on', c.dataset.p === P.sel);
+        const s0 = P.pieces[c.dataset.p].src; c.querySelector('.des').style.backgroundImage = s0 ? `url(${s0})` : 'none'; });
+      const cur = P.pieces[P.sel].src, f = layerFiles.includes(P.sel) ? P.sel : null;
+      selCap.textContent = 'Mảnh đang chọn · ' + (PIECE_VI[P.sel] || P.sel);
+      if (f) (LIBIM['ly' + r.id + f] = LIBIM['ly' + r.id + f] || blobUrl(`/templates/${r.id}/layers/${f}?crop=1`)).then(u => selIm.src = u).catch(() => {});
+      $('swatches').querySelectorAll('img').forEach(im => im.classList.toggle('on', SAMPLES[im.dataset.s] === cur));
     }
-    let timer = null, seq = 0, liveUrl = null;
-    function changed() { syncUi(); drawStage(); clearTimeout(timer); timer = setTimeout(preview, 350); }
-    async function body() {
-      const pieces = {};
-      for (const l of layers) if (P.pieces[l.piece].src) pieces[l.piece] = (await compose(l.piece, 900)).toDataURL('image/jpeg', 0.88);
-      return Object.keys(pieces).length ? {templateId: r.id, design: {mode: 'perPiece', pieces}, color: P.color} : null;
-    }
+    let timer = null, seq = 0;
+    function changed() { syncUi(); clearTimeout(timer); timer = setTimeout(preview, 250); }
     async function preview() {
-      const my = ++seq, b = await body();
-      if (!b) { live.removeAttribute('src'); $('spin').textContent = 'thả một mẫu vào lớp để xem'; return; }
-      $('spin').textContent = 'đang cập nhật…';
+      const my = ++seq, pieces = {};
+      for (const l of layers) if (P.pieces[l.piece].src) pieces[l.piece] = (await compose(l.piece, 900)).toDataURL('image/jpeg', 0.88);
+      if (!Object.keys(pieces).length) { W.say('chưa gán mẫu nào'); return; }
+      W.say('đang vẽ…');
       try {
-        const res = await api('POST', '/render', b, true), u = URL.createObjectURL(await res.blob());
-        if (my !== seq) return; if (liveUrl) URL.revokeObjectURL(liveUrl); liveUrl = u; live.src = u;
-        $('spin').textContent = `${Math.round(+res.headers.get('X-Render-Ms'))} ms`;
-      } catch (e) { if (my === seq) $('spin').textContent = e.message; }
+        const res = await api('POST', '/render', {templateId: r.id, design: {mode: 'perPiece', pieces}}, true), b = await res.blob();
+        if (my !== seq) return; W.mock(b, `${Math.round(+res.headers.get('X-Render-Ms'))} ms`);
+      } catch (e) { if (my === seq) W.say(e.message); }
     }
-    const cur_ = () => P.pieces[P.sel];
-    const setSrc = async (piece, dt) => {  // a drop: a sample (its name) or an image file
-      const key = dt.getData('text/aop-sample');
-      if (key && SAMPLES[key]) P.pieces[piece].src = SAMPLES[key];
-      else if (dt.files && dt.files[0] && dt.files[0].type.startsWith('image/')) P.pieces[piece].src = await fileUrl(dt.files[0]);
-      else return;
-      P.sel = piece; changed();
-    };
-    el.querySelectorAll('.chip').forEach(c => {
-      c.onclick = () => { P.sel = c.dataset.p; syncUi(); drawStage(); };  // choosing a layer changes nothing to render
-      c.ondragover = e => { e.preventDefault(); c.classList.add('over'); };
-      c.ondragleave = () => c.classList.remove('over');
-      c.ondrop = e => { e.preventDefault(); c.classList.remove('over'); setSrc(c.dataset.p, e.dataTransfer); };
-    });
-    const sb = $('stageBox');
-    sb.ondragover = e => { e.preventDefault(); sb.classList.add('over'); }; sb.ondragleave = () => sb.classList.remove('over');
-    sb.ondrop = e => { e.preventDefault(); sb.classList.remove('over'); setSrc(P.sel, e.dataTransfer); };
-    $('swatches').querySelectorAll('img').forEach(im => {
-      im.ondragstart = e => { e.dataTransfer.setData('text/aop-sample', im.dataset.s); e.dataTransfer.effectAllowed = 'copy'; };
-      im.onclick = () => { cur_().src = SAMPLES[im.dataset.s]; changed(); };
-    });
-    $('cScale').oninput = e => { cur_().scale = +e.target.value; changed(); };
-    $('cRot').oninput = e => { cur_().rot = +e.target.value; changed(); };
-    $('cTile').onchange = e => { cur_().tile = e.target.checked; changed(); };
-    $('cReset').onclick = () => { Object.assign(cur_(), {scale: 1, rot: 0, dx: 0, dy: 0}); changed(); };
-    $('cClear').onclick = () => { cur_().src = null; changed(); };
-    $('cAll').onclick = () => { const s0 = cur_(); layers.forEach(l => Object.assign(P.pieces[l.piece], {src: s0.src, tile: s0.tile, scale: s0.scale, rot: s0.rot})); changed(); };
-    $('cMix').onclick = () => { const ks = Object.keys(SAMPLES); layers.forEach((l, i) => P.pieces[l.piece].src = SAMPLES[ks[i % ks.length]]); changed(); };
-    $('cFile').onchange = async e => { if (e.target.files[0]) { cur_().src = await fileUrl(e.target.files[0]); changed(); } };
-    $('cWarp').onclick = () => {  // the warp grid of the chosen layer, in the tool slot under the playground (warp.js)
-      const slot = $('toolSlot'); if (slot.querySelector('.aw')) return;
-      const panel = document.createElement('div'); panel.className = 'panel'; panel.style.height = '78vh'; slot.appendChild(panel);
-      AopWarp.open(panel, {api, blobUrl, templateId: r.id, piece: P.sel, title: PIECE_VI[P.sel] || P.sel, body, onSaved: preview,
-        onClose: () => { panel.remove(); preview(); }});
-      panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
-    };
-    $('pcolor').oninput = e => { P.color = e.target.value; changed(); };
-    let drag = null;
-    cv.onpointerdown = e => { drag = {x: e.clientX, y: e.clientY, dx: cur_().dx, dy: cur_().dy}; cv.setPointerCapture(e.pointerId); };
-    cv.onpointermove = e => { if (!drag) return; const rc = cv.getBoundingClientRect();
-      cur_().dx = drag.dx + (e.clientX - drag.x) / rc.width; cur_().dy = drag.dy + (e.clientY - drag.y) / rc.height; drawStage(); };
-    cv.onpointerup = () => { if (drag) { drag = null; changed(); } };
-    cv.onwheel = e => { e.preventDefault(); cur_().scale = Math.min(4, Math.max(0.2, cur_().scale * (e.deltaY < 0 ? 1.06 : 1 / 1.06))); changed(); };
-    $('dlMock').onclick = e => { e.preventDefault(); if (liveUrl) download(liveUrl, `mockup-${r.id}.png`); };
-    $('pprint').onclick = async () => {
-      const b0 = await body(); if (!b0) return; $('spin').textContent = 'đang ra file in…';
-      try {
-        const j = await api('POST', '/print-files', {...b0, dpi: 150, wait: 120});
-        if (j.status !== 'done') { $('spin').textContent = 'file in: ' + (j.error || j.status); return; }
-        $('pout').innerHTML = j.result.files.map(f => `<a href="#" data-n="${f.name}">⬇ ${PIECE_VI[f.piece] || f.piece}</a>`).join('');
-        $('pout').querySelectorAll('a[data-n]').forEach(a => a.onclick = async ev => { ev.preventDefault();
-          download(await blobUrl(`/jobs/${j.id}/files/${a.dataset.n}`), a.dataset.n); });
-        $('spin').textContent = 'file in xong';
-      } catch (e) { $('spin').textContent = e.message; }
-    };
-    if (!layers.some(l => P.pieces[l.piece].src)) layers.forEach(l => P.pieces[l.piece].src = SAMPLES['Hoa']);
-    syncUi(); drawStage(); preview();
+    side.querySelectorAll('.w4row[data-p]').forEach(c => c.onclick = () => { P.sel = c.dataset.p; syncUi(); });
+    $('swatches').querySelectorAll('img').forEach(im => im.onclick = () => { P.pieces[P.sel].src = SAMPLES[im.dataset.s]; changed(); });
+    $('cAll').onclick = () => { const s0 = P.pieces[P.sel].src; layers.forEach(l => P.pieces[l.piece].src = s0); changed(); };
+    $('cMix').onclick = () => { layers.forEach((l, i) => P.pieces[l.piece].src = SAMPLES[keys[i % keys.length]]); changed(); };
+    $('cClear').onclick = () => { P.pieces[P.sel].src = null; changed(); };
+    syncUi(); preview();
   },
 };
 const PG = {}, CS = {}, PT = {}, DM = {}, LIBIM = {}, FT = {};  // per template: the piece playground, the layers step's chosen layer, the print template

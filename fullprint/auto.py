@@ -218,7 +218,11 @@ def shared_ends(a: np.ndarray, b: np.ndarray) -> list | None:
 # on it and the mockup renders on it (the image model redraws the garment: on the original the map sat off the white one)
 AUTO_OPTS = {"guide": "white", "edge": "grabcut", "edge_band": 24, "smooth": 2.0, "grow": 1,
              "snap": [12, 6, 3], "geometry": "white", "shading": "white", "paint_on": "white",
-             "skin_trust_map": 3}  # skin-coloured shaded cloth GrabCut finds stays where the map (shrunk 3 px)
+             "skin_trust_map": 3, "seam_fit": {"smooth": 10}}
+# paint_on white (the person, 2026-12-03, again): after step 1 ONLY the white photo counts - the map is painted, fitted,
+# checked and fixed on it. (2026-12-02 it was painted on the original: better against the gold maps, which are drawn
+# on the original, but then the map sits 10-20 px off the white garment the mockup is lit from.)
+# seam_fit: panel / panel seams a smooth curve, not stepping along the folds (jagged b9b8 127 -> 0)  # skin-coloured shaded cloth GrabCut finds stays where the map (shrunk 3 px)
 # says garment: gold 14,502 -> 13,394 offline, only the white tee by the arm changed (2026-12-01)
 # the outline is built a few ways and the best by fullprint/quality.py is kept (~2 s each, no AI). The snap is
 # always on: the metric (silhouette only) preferred the unsnapped map, whose hands were staircases and panel
@@ -253,6 +257,26 @@ class Auto:
         if method == "paint":
             return self.run_paint(template_id, publish, whiten=self.whiten)
         return self.run_outline(template_id, review_rounds, publish)
+
+    def run_white(self, template_id: str) -> dict:
+        """Step 1 alone: the image model turns the garment into plain white fabric, checked to line up with the
+        photo (white.png; the photo as uploaded kept as original.png). Step 2 (run_paint, reuse_white) builds on it."""
+        from fullprint.steps.normalize import NormalizeError, normalize
+        svc = self.svc
+        t, d = svc._load(template_id)
+        if not (d / "original.png").is_file():
+            svc.read_image(t.image, d).convert("RGB").save(d / "original.png")
+        photo = svc.read_image("original.png", d).convert("RGB")
+        t0 = time.perf_counter()
+        n = len(self.client.usage)
+        try:
+            white, info = normalize(self.client, photo)
+        except NormalizeError as exc:
+            raise ValueError(f"the white version never lined up with the photo: {exc}"[:300]) from None
+        white.convert("RGB").save(d / "white.png")
+        cost = sum((r.get("cost_usd") or 0) for r in self.client.usage[n:])
+        self._step("normalize", t0, cost_usd=cost, attempts=len(info.get("attempts", [])))
+        return {"white": "white.png", "attempts": info.get("attempts", []), "cost_usd": cost}
 
     def run_paint(self, template_id: str, publish: bool = True, whiten: bool = True, opts: dict | None = None,
                   candidates: dict | None = None) -> dict:
@@ -302,8 +326,9 @@ class Auto:
             svc.update_template(template_id, {})  # re-read the photo
             self._step("normalize", t0, cost_usd=cost, attempts=len(info.get("attempts", [])))
         white_a = np.asarray(photo) if whiten else None
-        if paint_on == "original" and geometry != "white":
-            photo = Image.fromarray(original).resize(photo.size, Image.LANCZOS) if whiten else photo
+        on_original = paint_on == "original" and whiten  # map painted and built on the photo as uploaded
+        if on_original:
+            photo = Image.fromarray(original).resize(photo.size, Image.LANCZOS)
         rgb = np.asarray(photo)
         t0 = time.perf_counter()
         n = len(self.client.usage)
@@ -314,9 +339,9 @@ class Auto:
         t0 = time.perf_counter()
         painted_a = np.asarray(painted.convert("RGB"))
         if candidates is None:
-            candidates = CANDIDATES if geometry != "white" and whiten else {"default": {}}
+            candidates = CANDIDATES if (geometry != "white" or on_original) and whiten else {"default": {}}
         res, scores, best = None, {}, None
-        fit_on = rgb if geometry == "white" and whiten else original  # the photo the map's edges are fitted to
+        fit_on = rgb if geometry == "white" and whiten and not on_original else original  # the photo the map's edges are fitted to
         for name, extra in candidates.items():
             r = build_layers(rgb, painted_a, original=fit_on, opts={**opts, **extra},
                              white=white_a if rgb is not white_a else None)
@@ -340,7 +365,7 @@ class Auto:
             res["labels"], info = repaint_borders(self.client, res["labels"], rgb, max_tiles=repaint)
             self._step("repaint_borders", t1, cost_usd=sum((r.get("cost_usd") or 0) for r in self.client.usage[n:]),
                        **info)
-        on, light = rgb, "image"
+        on, light = (white_a if geometry == "white" and whiten else rgb), "image"  # cut-outs, light: the template's photo
         if geometry != "white" and whiten:
             on = np.asarray(svc.read_image(t.image, d).convert("RGB"))
             Image.fromarray((res["garment_white"] * 255 + 0.5).astype(np.uint8)).save(d / "garment_white.png")
@@ -348,7 +373,8 @@ class Auto:
         return self.from_labels(template_id, res["labels"], res["garment"], on, publish, t0=t0, shading=light)
 
     def from_labels(self, template_id: str, lab: np.ndarray, garment: np.ndarray, rgb: np.ndarray,
-                    publish: bool = True, t0: float | None = None, shading: str = "image") -> dict:
+                    publish: bool = True, t0: float | None = None, shading: str = "image",
+                    smooth: bool = True) -> dict:
         """Everything after the panel map: the label map (labels.png, 0 = not garment, 1 + index in NAMES), the
         garment (garment.png), the cut-outs, then one piece per panel whose mask is the label map's own pixels
         (mask-<piece>.png: pixel-exact, a person can paint it) and whose mesh follows its outline, seams, light,
@@ -359,6 +385,16 @@ class Auto:
         pieces = pieces_of(lab)
         if not pieces:
             raise ValueError("the label map shows no garment panel")
+        # harness: piece / piece seams never leave here ragged (steps and teeth from the image model, drags, seam
+        # snaps); the outline first put where the photo's colour changes (pixels.snap_outline). Off for a map a person painted
+        from fullprint.pixels import harness
+        smoothed = harness(lab, rgb) if smooth else lab
+        seams_smoothed = int((smoothed != lab).sum())
+        if seams_smoothed:  # the garment's alpha follows the moved outline
+            garment = garment.copy()
+            garment[(smoothed > 0) & (lab == 0)] = 1.0
+            garment[(smoothed == 0) & (lab > 0)] = 0.0
+        lab = smoothed
         Image.fromarray(lab.clip(0, 255).astype(np.uint8)).save(d / "labels.png")
         Image.fromarray((garment * 255 + 0.5).astype(np.uint8)).save(d / "garment.png")
         (d / "layers").mkdir(exist_ok=True)
@@ -386,9 +422,14 @@ class Auto:
         t.colorRegionMask = Png(png="garment.png")
         (d / "template.json").write_text(t.model_dump_json(exclude_none=True))
         h, w = lab.shape
-        regions_ = {}
-        for p in split_cuffs(lab, pieces):
-            regions_[p["piece"]] = (p.get("mask") if p.get("mask") is not None else lab == p["label"]).astype(np.uint8)
+        # a piece's shape (outline, mesh, seams, grid) looks across a thin thing in front (a necklace): geo; its mask
+        # (what is printed, mask-<piece>.png) is the painted px, so the chain stays over the print like an arm
+        from fullprint.pixels import bridge_labels
+        geo = bridge_labels(lab)
+        regions_, painted = {}, {}
+        for p in split_cuffs(geo, pieces):
+            regions_[p["piece"]] = (p.get("mask") if p.get("mask") is not None else geo == p["label"]).astype(np.uint8)
+            painted[p["piece"]] = regions_[p["piece"]] & (lab == p["label"]).astype(np.uint8)
             regions_[p["piece"] + ":meta"] = p
         front = regions_.get("F")
         if front is not None and front.any():
@@ -407,7 +448,7 @@ class Auto:
             added.append(p["piece"])
         t, _ = svc._load(template_id)  # the masks: the painted pixels themselves, not the outline polygon
         for layer in t.layers:
-            m = regions_.get(layer.piece)
+            m = painted.get(layer.piece)
             if m is not None:
                 Image.fromarray(m * 255).save(d / f"mask-{layer.piece}.png")
                 layer.mask = Png(png=f"mask-{layer.piece}.png")
@@ -452,8 +493,8 @@ class Auto:
             pub = svc.publish(template_id, "auto build")
             self._step("publish", t0, version=pub["version"])
         total = sum(s.get("cost_usd") or 0 for s in self.steps)
-        return {**report, "auto": {"steps": self.steps, "cost_usd": round(total, 4),
-                                   "ms": sum(s["ms"] for s in self.steps)}}
+        return {**report, "seams_smoothed_px": seams_smoothed,
+                "auto": {"steps": self.steps, "cost_usd": round(total, 4), "ms": sum(s["ms"] for s in self.steps)}}
 
     def run_outline(self, template_id: str, review_rounds: int = 1, publish: bool = True) -> dict:
         svc = self.svc

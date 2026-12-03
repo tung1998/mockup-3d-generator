@@ -14,10 +14,25 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
 
 from PIL import Image
+
+_FRESH = threading.local()
+
+
+@contextmanager
+def fresh(on: bool = True):
+    """Within it (this thread), image calls skip the cache's answer and draw anew (the new picture is cached)."""
+    prev = getattr(_FRESH, "on", False)
+    _FRESH.on = bool(on) or prev
+    try:
+        yield
+    finally:
+        _FRESH.on = prev
 
 from fullprint.ai import usage
 from fullprint.ai.gemini import GeminiError
@@ -138,30 +153,39 @@ class CodexClient:
             return self.image_client.edit_image(image, prompt, attempt=attempt, **kwargs)
         return self._image(image, prompt, attempt)
 
-    def _image(self, image: Image.Image | None, prompt: str, attempt: int) -> Image.Image:
-        """One picture from Codex's image generation tool: `image` edited by `prompt`, or drawn from it."""
+    def edit_images(self, images: list[Image.Image], prompt: str, attempt: int = 0) -> Image.Image:
+        """The first image edited by `prompt`, the others attached as references (Codex only)."""
+        return self._image(list(images), prompt, attempt)
+
+    def _image(self, image, prompt: str, attempt: int) -> Image.Image:
+        """One picture from Codex's image generation tool: `image` (or a list: the first is edited, the rest are
+        references) edited by `prompt`, or drawn from it."""
         with tempfile.TemporaryDirectory(prefix="mockgen-codex-img-") as tmp:
             tmp = Path(tmp)
             cache_file = None
-            if image is not None:
-                image.convert("RGB").save(tmp / "input.png")
+            images = [] if image is None else (image if isinstance(image, list) else [image])
+            names = ["input.png"] + [f"ref{i}.png" for i in range(1, len(images))]
+            for im, n in zip(images, names):
+                im.convert("RGB").save(tmp / n)
+            image = images[0] if images else None
             if self.cache_dir:
                 h = hashlib.sha256(f"image|{self.text_model}|{attempt}|{prompt}".encode())
-                if image is not None:
-                    h.update((tmp / "input.png").read_bytes())
+                for n in names[:len(images)]:
+                    h.update((tmp / n).read_bytes())
                 cache_file = self.cache_dir / f"{h.hexdigest()}.png"
-                if cache_file.exists():
+                if cache_file.exists() and not getattr(_FRESH, "on", False):
                     self._log({"input": 0, "output": 0, "thinking": 0, "image_output": 0}, cached=True, kind="image")
                     return Image.open(cache_file).convert("RGB")
             out = tmp / "output.png"
-            what = "edit the attached image" if image is not None else "draw a new picture"
+            what = ("edit the first attached image (the others are references)" if len(images) > 1 else
+                    "edit the attached image" if image is not None else "draw a new picture")
             args = [os.environ.get("CODEX_BIN", "codex"), "exec", "--skip-git-repo-check", "--ephemeral",
                     "--ignore-user-config", "--ignore-rules", "--sandbox", "workspace-write", "--color", "never", "--json",
                     "-C", str(tmp), "-c", 'model_reasoning_effort="low"']
             if self.model:
                 args += ["-m", self.model]
-            if image is not None:
-                args += ["-i", str(tmp / "input.png")]
+            for n in names[:len(images)]:
+                args += ["-i", str(tmp / n)]
             args.append("-")
             code, stdout, err = self.runner(args, IMAGE_PROMPT.format(what=what, prompt=prompt, out=out), tmp)
             found = out if out.is_file() else None

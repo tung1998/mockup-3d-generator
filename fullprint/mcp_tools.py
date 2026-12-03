@@ -31,20 +31,40 @@ INSTRUCTIONS = """AOP (all-over-print / cut-and-sew) mockups, 0đ. From one garm
 5. `template_publish` -> `mockup_render` (returns the image) / `print_files_render` (a job) -> `jobs_wait`.
 `batch` runs several edit steps in one call.
 
-PIXEL HARNESS (after `template_auto`, the panel map labels.png: every photo px is one panel or none):
+PIXEL HARNESS (after `template_auto`, the panel map labels.png: every photo px is one panel or none). After step 1 the
+white photo is the only truth: judge and fix borders on base photo / white, never line them up with `original`.
 look  `aop_issues` (numbered boxes of likely defects, worst first) -> `aop_view` a box zoomed until each photo px is
       a visible block (scale 8-24 for a ~40-100 px box), base photo / white / garment / checker, fill to tint the
       panels; borders are drawn on the pixel edges, the ruler gives photo coordinates -> `aop_pixels` for exact
       values at points.
-fix   `labels_edit` exact shapes (rect / polygon / circle / line / pixels / fill, `only` to touch just some labels),
+fix   `labels_drag` a border from a point on it to where it belongs within a radius (the usual fix),
+      `labels_edit` exact shapes (rect / polygon / circle / line / pixels / fill, `only` to touch just some labels),
       `labels_refine` snap (borders onto the photo's edges) | grabcut (a piece vs the rest by colour) | repaint (the
       image model repaints the zoomed box), `labels_undo`. Look again after every change.
-done  `labels_apply` rebuilds pieces, meshes, seams, light and publishes; then `mockup_render` to check."""
+      A long border off its line (a seam off the stitches, the outline off the cloth): `seam_graph` (the borders as
+      lines with numbered points) -> `seam_graph_edit` move / insert points or a whole line, with the view's `version`.
+done  `labels_apply` rebuilds pieces, meshes, seams, light and publishes; then `mockup_render` to check.
 
-TOOLS = ("template_auto", "template_create", "preview", "mockup_render", "print_files_render", "jobs_wait", "template_get",
+THREE STEPS, ONE AT A TIME (each checked before the next; the skill fullprint-mockup):
+1 white  `step_white` (job, Codex 0đ) -> `jobs_wait` -> `step_check` step=white (numbers + original | white | left
+         print in red). Not ok: run it again.
+2 split  `step_split` (job, keeps step 1's white) -> `step_check` step=split -> fix with the pixel harness above.
+3 grid   ONE PIECE PER RUN: `grid_auto` piece -> `grid_check` (numbers per side + the numbered template laid on the
+         piece: green = template seam, red = piece edge, magenta = piece px the grid misses) -> `grid_edit` ops
+         (snap / move / affine / smooth / set on blocks of nodes c/r) -> `grid_check` again; `grid_undo`.
+         From a reference: `grid_reference_brief` (read the photo, write notes; skill fullprint-grid-reference) ->
+         `grid_reference` notes=... once per template (job: the image model dresses the white garment in
+         the numbered squares) -> per piece `grid_reference_view` (reference | now, rulers) -> read where each label
+         sits on the reference -> `grid_labels` [{label, x, y}] bends a dense grid through them.
+         `grid_reset` drops a saved grid (back to the machine's fit).
+REVIEW   `scores` (every step, pass 90) -> `print_review` (the numbered squares as they print on the whole garment or a
+         piece / box, print defects tinted and numbered worst first) -> zoom into each spot and each seam."""
+
+TOOLS = ("step_white", "step_split", "step_check", "grid_auto", "grid_check", "grid_edit", "grid_undo",
+         "grid_reference", "grid_reference_diff", "grid_reference_brief", "grid_reference_lesson", "sleeve_view", "grid_reference_view", "grid_labels", "grid_reset", "print_review", "scores", "template_auto", "template_create", "preview", "mockup_render", "print_files_render", "jobs_wait", "template_get",
          "segment_subject", "piece_add", "piece_update", "piece_delete", "shading_extract", "mesh_build", "pins_set",
          "seam_link", "piece_placement_set", "template_locate", "template_publish", "batch",
-         "aop_view", "aop_pixels", "aop_issues", "labels_edit", "labels_refine", "labels_undo", "labels_apply")
+         "aop_view", "aop_pixels", "aop_issues", "labels_edit", "labels_refine", "labels_drag", "seam_graph", "seam_graph_edit", "labels_undo", "labels_apply", "seam_lines", "border_tour", "user_marks", "mark_done")
 
 Guard = Callable[[Context, Callable[[], Any]], Awaitable[Any]]
 
@@ -92,7 +112,9 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
                             displace: float | None = None) -> list[Image | TextContent]:
         """Render a mockup and return the image. `design`: {mode: "pattern", image, tile? (pattern units per tile,
         default 20), offset?} | {mode: "artwork", image, rect? [x,y,w,h] on the pattern, fit? cover|contain} |
-        {mode: "perPiece", pieces: {F: image, L: image, ...}}; image = data: URL or public http(s) URL. `color`:
+        {mode: "perPiece", pieces: {F: image, L: image, ...}} | {mode: "printFile", image} (a whole print-template
+        canvas laid through step 3's fit); image = data: URL, public http(s) URL, print-design:<id> (the design
+        library) or print-template:<kind>/numbered.jpg (the numbered test squares). `color`:
         the garment colour (hex, default white) where nothing is printed. `version`: draft or a published number
         (default the latest published, else the draft). `displace`: px the print follows the fabric texture."""
         req = {"templateId": template_id, "design": design, "color": color, "maxSize": max_size, "version": version,
@@ -104,7 +126,9 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
     async def print_files_render(ctx: Context, template_id: str, design: dict, size: str | None = None,
                                  dpi: float = 150, wait_s: float = 20, version: str | None = None) -> dict:
         """Start the print files of a design (a job): one RGBA PNG per printable piece, flat, at `dpi`, graded to
-        `size` (one of the template's sizes). Waits up to `wait_s` s; then poll `jobs_wait`. Files:
+        `size` (one of the template's sizes). A printFile design (a whole print-template canvas): canvas.png (the
+        file the printer takes) and each piece cut from it by the template's cut line, whole, at the design's own
+        resolution (nothing from the photo; dpi / size do not apply). Waits up to `wait_s` s; then poll `jobs_wait`. Files:
         GET <api>/jobs/<id>/files/<name>."""
         req = {"templateId": template_id, "design": design, "size": size, "dpi": dpi, "version": version}
 
@@ -230,7 +254,8 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
                        marks: list[dict] | None = None, defects: bool = False) -> list[Image | TextContent]:
         """Look at the panel map, zoomed. `box` [x0, y0, x1, y1] photo px (x1, y1 exclusive; default the whole photo),
         `scale` screen px per photo px (default: fit ~1100 px; >= 8 draws a pixel grid). `base`: photo (what the
-        mockup is drawn on), white (the AI's white garment), original, paint (the AI's flat-colour map), garment
+        mockup is drawn on; after step 1 it is the white garment), white (the AI's white garment), original (the photo
+        as uploaded: for step 1's check only, never to place a border), paint (the AI's flat-colour map), garment
         (alpha) or checker (a test render). Panel borders are drawn ON the pixel edges in the panel's colour, white
         where garment meets not-garment; `fill` 0-1 tints each px with its panel colour. A ruler on top / left gives
         photo coordinates. `marks` [{box, text}] frames boxes. `defects`: paint the px each `aop_issues` check
@@ -239,6 +264,31 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
         data, info = await call(ctx, lambda: get_service().pixel_view(template_id, box, scale, base, fill, outline,
                                                                        grid, marks, defects))
         return [Image(data=data, format="png"), TextContent(type="text", text=json.dumps(info))]
+
+    @server.tool(annotations=READ)
+    async def border_tour(ctx: Context, template_id: str, what: str = "all", page: int = 0, tile: int = 64,
+                          scale: float = 5.0, base: str = "white", defects: bool = False,
+                          flagged: bool = False) -> list[Image | TextContent]:
+        """Scan EVERY border at once, like a person running their eyes along the outline: boxes `tile` px square
+        that together cover the whole garment outline (what=outline), every seam between pieces (seams) or both
+        (all), zoomed `scale`x, 16 per page, numbered, ordered round the garment, rulers in photo px. Page through
+        (`pages` in the reply) and note every tile that looks wrong - then aop_view / fix those boxes. defects =
+        paint what the checks flag; flagged = only tiles where a check flags px. Use it BEFORE reporting a step done."""
+        data, info = await call(ctx, lambda: get_service().border_tour(template_id, what, page, tile, scale, base,
+                                                                        defects, flagged))
+        return [Image(data=data, format="png"), TextContent(type="text", text=json.dumps(info))]
+
+    @server.tool(annotations=READ)
+    async def user_marks(ctx: Context, template_id: str, defects: bool = True) -> list[Image | TextContent]:
+        """The spots the person circled in the pixel editor ("this is wrong", with an optional note), open ones
+        only: each zoomed with its mark in a yellow frame. Fix each, then mark_done (with a short reply)."""
+        data, info = await call(ctx, lambda: get_service().marks_view(template_id, defects=defects))
+        return [Image(data=data, format="png"), TextContent(type="text", text=json.dumps(info, ensure_ascii=False))]
+
+    @server.tool(annotations=WRITE)
+    async def mark_done(ctx: Context, template_id: str, mark_id: str, reply: str = "") -> dict:
+        """Close one of the person's marks after fixing it; `reply` (what you did) shows in the editor."""
+        return await call(ctx, lambda: get_service().mark_update(template_id, mark_id, done=True, reply=reply))
 
     @server.tool(annotations=READ)
     async def aop_pixels(ctx: Context, template_id: str, points: list[list[float]]) -> dict:
@@ -270,12 +320,78 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
     async def labels_refine(ctx: Context, template_id: str, box: list[float], method: str = "snap",
-                            piece: str | None = None, radii: list[int] | None = None, band: int = 6) -> dict:
+                            piece: str | None = None, radii: list[int] | None = None, band: int = 6,
+                            other: str | None = None, grow: bool = False, use_lines: bool = True) -> dict:
         """Let the photo decide inside `box`: snap = every border moved onto the photo's edges nearby (guided
         filter, radii px coarse to fine, default [6, 3]); grabcut = `piece` against everything else, by colour, in a
-        +-band px strip round its border; repaint = the image model repaints the box zoomed to ~1024 px as a panel
+        +-band px strip round its border; seam = the border between `piece` and `other` (default every other
+        piece) moved onto the stitch line (the darkest thin line within +-band px, default 20, smoothed along the
+        seam): use it on every piece / piece seam (armholes, collar) - the image model draws them 5-25 px off;
+        when the template has seamlines.png (tool seam_lines: the stitches the image model traced) seam follows
+        those instead (band 12 default; the middle of twin stitch rows), use_lines false = the photo's grooves;
+        the collar: piece collar, other F, band 12, grow true (the border only moves out onto the topstitch line;
+        the neck shadow inside is darker and would pull it in);
+        outline = the garment's outline put where the white photo's colour changes (cloth incl. its dark
+        contour vs skin / wall, +-band px, default 3; blends stay), then smoothed - labels_apply runs it too;
+        smooth = piece / piece seams (sigma 5) and the garment outline (sigma 2) in the box made smooth (steps,
+        teeth, notches, islands; band = the seams' sigma px). seam, labels_drag and labels_apply smooth on their own, so a seam
+        never stays ragged (aop_issues kind `ragged`, counted in the step 2 score);
+        repaint = the image model repaints the box zoomed to ~1024 px as a panel
         map (one AI call, ~45 s; Codex costs 0đ), then snap. Undo with `labels_undo`."""
-        return await call(ctx, lambda: get_service().labels_refine(template_id, box, method, piece, radii, band))
+        return await call(ctx, lambda: get_service().labels_refine(template_id, box, method, piece, radii, band, other=other,
+                                                                       grow=grow, use_lines=use_lines))
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+    async def seam_lines(ctx: Context, template_id: str, fresh: bool = False, wait_s: float = 0) -> dict:
+        """The image model (Codex, 0đ, ~60 s) traces every sewn seam on the white garment in red; put back into the
+        photo's frame (optical flow, `moved_px` ~1) and saved as seamlines.png. On a white garment a seam between two
+        white panels has almost no edge, the model still sees the stitches. After it: labels_refine seam follows the
+        lines, labels_apply moves every piece / piece seam onto them, the split score counts `off_seam` (border > 3 px
+        from a traced seam). Run it once after step 2 (fresh = draw again, not the cache); look at it with aop_view
+        defects (off_seam). A job: jobs_wait for its result."""
+        def go():
+            svc = get_service()
+            job = svc.seam_lines_job(template_id, fresh=bool(fresh))
+            return svc.wait(job["id"], wait_s) if wait_s else job
+        return await call(ctx, go)
+
+    @server.tool(annotations=WRITE)
+    async def labels_drag(ctx: Context, template_id: str, piece: str, drags: list[dict], radius: float = 20,
+                          only: list[str] | None = None, note: str = "") -> dict:
+        """Drag one piece's border like the editor's push tool: drags [{from: [x, y], to: [x, y], radius?}] in photo
+        px. `from` = a point ON the border where it is wrong (read it off `aop_view`'s ruler), `to` = where that
+        border point belongs; radius = the drag area (px round `from`, the move fades to 0 at its rim; default 20,
+        the drag must be < 0.6 x radius). Only `piece`'s border moves (the neighbour gives / takes); `only` limits
+        what it may overwrite (e.g. ["none"]). Several drags along a border = a smooth pull. Look with aop_view
+        after; undo with labels_undo; labels_apply when done."""
+        return await call(ctx, lambda: get_service().labels_drag(template_id, piece, drags, radius, only, note))
+
+    @server.tool(annotations=READ)
+    async def seam_graph(ctx: Context, template_id: str, level: int = 1, box: list[float] | None = None,
+                         scale: float | None = None, base: str = "white") -> list[Image | TextContent]:
+        """The borders as LINES with draggable points (the pixel editor's "Lưới viền", key N): each seam between pieces
+        S<id> in its colour, the garment outline (white, `outline: true`; it starts from the white garment and can be
+        moved too), points numbered 0.., nodes N<id> (green diamond = a seam end that slides along the outline,
+        orange = moves freely). level 0-3 = few / medium / many / most points (more where it bends). Points are pixel CORNERS (x = 500 is the line between px 499 and 500). Then seam_graph_edit with
+        the reply's `version`. box / scale zoom like aop_view."""
+        data, info = await call(ctx, lambda: get_service().seam_graph(template_id, level, box, scale, base))
+        return [Image(data=data, format="png"), TextContent(type="text", text=json.dumps(info, ensure_ascii=False))]
+
+    @server.tool(annotations=WRITE)
+    async def seam_graph_edit(ctx: Context, template_id: str, ops: list[dict], level: int = 1,
+                              version: str | None = None, note: str = "") -> dict:
+        """Move seams as lines (after seam_graph, same level, its `version`). ops in order:
+        {seam, i, to: [x, y]} move point i | {seam, insert: [x, y], to?: [x, y]} add a point on the line nearest
+        `insert` (and move it) | {seam, delete: i} | {seam, points: [[x, y], ...]} the whole line between its two
+        end nodes | {seam, corner: i, on?: true} point i a corner (straight spans either side) or, on: false, a
+        smooth point | {seam, smooth: true} / {smooth: "all" | [ids]} the line(s) as smooth curves through their points
+        (removes a jagged px staircase; "all" also clears 1-px specks) | {node, to: [x, y], free?} move a node (a slide node stays on the outline unless free: true; a
+        junction drags every line on it). `seam` is any line id, outline too. The px between the old and new line
+        take the side's piece (a third piece never changes); between two unmoved points a line keeps its exact px
+        path, so a moved point changes only the border next to it; edited spans are smooth curves through the points
+        (straight beside corner points). Seam / point ids can change after an edit: seam_graph again (the reply lists the seams, no points). Undo with
+        labels_undo; labels_apply when done (it smooths and snaps seams: aop_view after)."""
+        return await call(ctx, lambda: get_service().seam_graph_edit(template_id, ops, level, version, note))
 
     @server.tool(annotations=WRITE)
     async def labels_undo(ctx: Context, template_id: str) -> dict:
@@ -284,8 +400,8 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
 
     @server.tool(annotations=WRITE)
     async def labels_apply(ctx: Context, template_id: str, publish: bool = True) -> dict:
-        """Rebuild the template from the edited panel map: pieces (pixel-exact masks), meshes, seams, light (~10 s,
-        no AI), and publish. Then `mockup_render` to see it."""
+        """Rebuild the template from the edited panel map: piece / piece seams smoothed first (the result's
+        `seams_smoothed_px`), pieces (pixel-exact masks), meshes, seams, light (~10 s, no AI), and publish. Then `mockup_render` to see it."""
         return await call(ctx, lambda: get_service().labels_apply(template_id, publish))
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
@@ -299,6 +415,213 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
             job = svc.auto_job(template_id, provider, review_rounds, publish)
             return svc.wait(job["id"], wait_s) if wait_s else job
         return await call(ctx, go)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+    async def step_white(ctx: Context, template_id: str, provider: str | None = None, wait_s: float = 0,
+                         fresh: bool = False) -> dict:
+        """Step 1 alone: the AI turns the garment into plain white fabric (white.png, ~40-60 s). provider: default the
+        setup page's (Codex, 0đ); ask before a paid one. fresh: draw anew - the same ask otherwise returns the cached
+        picture. A job: `jobs_wait`, then `step_check` step=white."""
+        def go():
+            svc = get_service()
+            job = svc.step_white_job(template_id, provider, fresh)
+            return svc.wait(job["id"], wait_s) if wait_s else job
+        return await call(ctx, go)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+    async def step_split(ctx: Context, template_id: str, provider: str | None = None, wait_s: float = 0,
+                         fresh: bool = False) -> dict:
+        """Step 2 alone: the AI paints the panel map over step 1's white photo (kept), then the layers, pieces, meshes,
+        seams and light are built and published (~60 s). fresh: paint anew (not the cached map of the same ask).
+        A job: `jobs_wait`, then `step_check` step=split."""
+        def go():
+            svc = get_service()
+            job = svc.step_split_job(template_id, provider, True, fresh)
+            return svc.wait(job["id"], wait_s) if wait_s else job
+        return await call(ctx, go)
+
+    @server.tool(annotations=READ)
+    async def step_check(ctx: Context, template_id: str, step: str) -> list[Image | TextContent]:
+        """Check a build step. white: lined up with the photo, colour / print marks left (original | white | left in
+        red). split: the panels and the pixel harness's issues (overview, numbered boxes worst first)."""
+        def go():
+            svc = get_service()
+            if step == "white":
+                return svc.white_check(template_id), svc.white_view(template_id)
+            if step == "split":
+                found, png = svc.pixel_issues(template_id)
+                return svc.split_check(template_id), png
+            raise AopError("step: white | split")
+        info, png = await call(ctx, go)
+        return [_image(png), TextContent(type="text", text=json.dumps(info, ensure_ascii=False))]
+
+    @server.tool(annotations=WRITE)
+    async def grid_auto(ctx: Context, template_id: str, piece: str, cols: int | None = None,
+                        rows: int | None = None, snap: bool | None = None) -> list[Image | TextContent]:
+        """Step 3, one piece (F, B, L, R, collar, cuffL, hem...): the machine's fit of the print template saved as the
+        piece's grid; with snap (default: the setup page's grid.auto_snap, off) its seam is also pulled onto the
+        piece's edge in passes of 130 / 40 / 20 px, each kept only if better. Returns its check and picture (as grid_check). Default lattice 15 x 19 (bands 24 x 4)."""
+        def go():
+            svc = get_service()
+            info = svc.grid_auto(template_id, piece, cols, rows, snap)
+            return info, svc.grid_view(template_id, piece)
+        info, (png, view) = await call(ctx, go)
+        return [_image(png), TextContent(type="text", text=json.dumps({**info, "view": view}, ensure_ascii=False))]
+
+    @server.tool(annotations=READ)
+    async def grid_check(ctx: Context, template_id: str, piece: str,
+                         box: list[float] | None = None) -> list[Image | TextContent]:
+        """Step 3, one piece: the template's numbered squares laid on the piece by its grid. Green = the template's
+        seam (a band: its box edge), red = the piece's edge, magenta = piece px the grid misses, lattice lines with
+        every 5th labelled c<i> / r<j>. Numbers: coverage, folds, stretch, the seam's offset from the edge (median,
+        p90) and per side (right, bottom, ... with the worst photo px), issues, ok. `view` maps the picture to photo
+        px (photo = box origin + px / scale). `box` [x0, y0, x1, y1] photo px: a close look at part of the piece
+        (nodes at a corner, a fold)."""
+        def go():
+            svc = get_service()
+            return svc.grid_check(template_id, piece), svc.grid_view(template_id, piece, box)
+        info, (png, view) = await call(ctx, go)
+        return [_image(png), TextContent(type="text", text=json.dumps({**info, "view": view}, ensure_ascii=False))]
+
+    @server.tool(annotations=WRITE)
+    async def grid_edit(ctx: Context, template_id: str, piece: str, ops: list[dict]) -> list[Image | TextContent]:
+        """Edit one piece's grid, save it (publish) and check it again. Each op acts on a block of lattice nodes
+        `cols` [c0, c1], `rows` [r0, r1] (node indices, inclusive, as labelled; default all) with a soft `falloff`
+        (cells, default 2):
+          {op: snap, max_px?: 30}  the seam inside the block moves onto the piece's nearest edge (the fix to try
+                                   first, side by side)
+          {op: move, dx, dy}       shift the block (photo px; + right / down)
+          {op: affine, scale?, rotate? (deg, + clockwise), dx?, dy?, center? [x, y]}
+          {op: smooth, strength?: 0.5, edges?: false}  unkink (edges: border nodes too, along the border)
+          {op: set, nodes: [[c, r, x, y], ...]}  single nodes exactly at photo px (a corner, a fold at the border)
+        An unknown key is an error. `grid_undo` steps back."""
+        def go():
+            svc = get_service()
+            info = svc.grid_edit(template_id, piece, ops)
+            return info, svc.grid_view(template_id, piece)
+        info, (png, view) = await call(ctx, go)
+        return [_image(png), TextContent(type="text", text=json.dumps({**info, "view": view}, ensure_ascii=False))]
+
+    @server.tool(annotations=WRITE)
+    async def grid_undo(ctx: Context, template_id: str, piece: str) -> dict:
+        """Step back one grid_auto / grid_edit of the piece (up to 30)."""
+        return await call(ctx, lambda: get_service().grid_undo(template_id, piece))
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+    async def grid_reference(ctx: Context, template_id: str, notes: str | None = None, provider: str | None = None,
+                             wait_s: float = 0, mode: str = "dress", fresh: bool = False) -> dict:
+        """Step 3's reference picture, once per template: the image model (Codex, 0đ - it only draws) dresses step
+        1's white garment in the print template's numbered squares (grid_ref.png, ~60-120 s). `notes`: what you read
+        on this photo (grid_reference_brief; skill fullprint-grid-reference), added to the prompt and kept (omit:
+        the kept notes). mode=refine: the model is given the machine's print instead (seams already right) and only
+        makes it look real (folds, light) - its picture keeps the measured geometry; check with grid_reference_diff.
+        fresh=true: draw anew (the same ask otherwise returns the cached picture). A job: `jobs_wait`, then
+        grid_reference_view to look at it."""
+        def go():
+            svc = get_service()
+            job = svc.grid_reference_job(template_id, provider, notes, mode, fresh)
+            return svc.wait(job["id"], wait_s) if wait_s else job
+        return await call(ctx, go)
+
+    @server.tool(annotations=READ)
+    async def grid_reference_diff(ctx: Context, template_id: str) -> list[Image | TextContent]:
+        """How far the reference picture moved the print from the machine's (optical flow, px per piece; tint green
+        0 -> red 30+ px, arrows = where squares went). Refine-mode pictures should stay within a few px except at
+        folds; a whole piece shifted / red everywhere = the model drew its own layout: redo with a lesson."""
+        png, info = await call(ctx, lambda: get_service().grid_reference_diff(template_id))
+        return [_image(png), TextContent(type="text", text=json.dumps(info, ensure_ascii=False))]
+
+    @server.tool(annotations=READ)
+    async def print_review(ctx: Context, template_id: str, piece: str | None = None, box: list[float] | None = None,
+                           design: str | None = None, defects: bool = True, scale: float | None = None,
+                           version: str | None = "draft") -> list[Image | TextContent]:
+        """Review what actually prints, close up: the mockup rendered with the template's numbered squares (or
+        `design`, an image source such as print-design:<id>), cut to `box` [x0, y0, x1, y1] photo px, else `piece`'s
+        box, else the whole garment; rulers in photo px; `scale` zoom (default fits ~1100 px). With `defects` the print
+        problems of every piece are tinted (magenta flip, red tear, blue squeezed, yellow stretched) and grouped into
+        numbered red boxes, worst first (`spots`: n, piece, box, px per kind) - zoom into one with box. Look for what
+        the numbers miss too: a square repeated or out of order, numbers turned, a seam where the squares break."""
+        def go():
+            return get_service().print_review(template_id, piece, box, design, defects, scale, version)
+        png, info = await call(ctx, go)
+        return [_image(png), TextContent(type="text", text=json.dumps(info, ensure_ascii=False))]
+
+    @server.tool(annotations=READ)
+    async def scores(ctx: Context, template_id: str, step: str = "all") -> dict:
+        """The build steps' scores 0..100 (pass 90) and what still fails: step white | split | reference | fit (each
+        piece; the step = its worst piece) | all."""
+        def go():
+            svc = get_service()
+            steps = ("white", "split", "reference", "fit") if step == "all" else (step,)
+            return {s: svc.step_score(template_id, s) for s in steps}
+        return await call(ctx, go)
+
+    @server.tool(annotations=WRITE)
+    async def grid_reset(ctx: Context, template_id: str, piece: str) -> dict:
+        """Drop a piece's saved step-3 grid: the render goes back to the machine's fit (sleeves: the harmonic fit,
+        which folds nowhere), then publish. Compare with `grid_check` / `print_review` before and after."""
+        return await call(ctx, lambda: get_service().grid_reset(template_id, piece))
+
+    @server.tool(annotations=WRITE)
+    async def sleeve_view(ctx: Context, template_id: str, piece: str, turn: str | float | None = None,
+                          span: list[float] | None = None) -> dict:
+        """How a sleeve (L / R) is turned in the photo - which half of the flat sleeve the camera sees (its centre
+        line is the arm's outer line): turn "front" (default; 0), "3/4" (0.5), "side" (1: the outer side faces the
+        camera, the middle half shows), "back" (2), any number between; or span [lo, hi] across the flat piece.
+        Drops the sleeve's and its cuff's grids: run grid_auto on them again."""
+        return await call(ctx, lambda: get_service().sleeve_view(template_id, piece, turn, span))
+
+    @server.tool(annotations=WRITE)
+    async def grid_reference_lesson(ctx: Context, add: str | None = None, remove: int | None = None) -> dict:
+        """The lessons every reference prompt carries (all templates): add one when a picture made a mistake a
+        general rule would prevent (short, an instruction to the image model, no photo-specific places); remove one
+        (index) that turned out wrong. No argument: the list."""
+        return await call(ctx, lambda: {"lessons": get_service().ref_lessons(add, remove)})
+
+    @server.tool(annotations=READ)
+    async def grid_reference_brief(ctx: Context, template_id: str) -> list[Image | TextContent]:
+        """Step A of the reference: what the image model will get - image 1 the white garment photo, image 2 the cut
+        numbered template - and the prompt (`base_prompt` = the general rules, `notes` = this photo's part, `prompt`
+        = both). Read the photo (each arm's pose, where its outer line runs, what is hidden) and write the notes."""
+        white, cut, info = await call(ctx, lambda: get_service().grid_reference_brief(template_id))
+        return [_image(white, 90), _image(cut, 90), TextContent(type="text", text=json.dumps(info, ensure_ascii=False))]
+
+    @server.tool(annotations=READ)
+    async def grid_reference_view(ctx: Context, template_id: str, piece: str, box: list[float] | None = None,
+                                  scale: float | None = None) -> list[Image | TextContent]:
+        """One piece: [REFERENCE | NOW] side by side over a photo box (default the piece's; give a smaller box
+        [x0, y0, x1, y1] to zoom), rulers in photo px. NOW = the numbered squares through the current grid, red dots
+        at its labels' square centres. `labels` lists the piece's labels with `now` photo px. Read on the REFERENCE
+        where each label's square centre is (photo px from the ruler) and give them to `grid_labels`."""
+        def go():
+            return get_service().grid_reference_view(template_id, piece, box, scale)
+        png, info = await call(ctx, go)
+        return [_image(png, 92), TextContent(type="text", text=json.dumps(info, ensure_ascii=False))]
+
+    @server.tool(annotations=WRITE)
+    async def grid_labels(ctx: Context, template_id: str, piece: str, labels: list[dict],
+                          dense: bool = True, local: bool = True, mode: str | None = None) -> list[Image | TextContent]:
+        """Bend one piece's grid through the labels you read on the reference: labels [{label: "F54", x, y}] = photo
+        px of that square's centre on the REFERENCE (only labels you can read clearly; a repeated or wrong number:
+        leave it out). The code knows each label's place on the template; moves are averaged smoothly, a label that
+        disagrees with its neighbours by > 25 px is dropped. dense: 48 x 48 lattice (bands 48 x 6). local (default):
+        only the bending at a fold's scale is taken - the smooth trend is left out (`trend_left_out_px`), each bend
+        is capped at 15 px and fades to 0 at the piece's visible edge, because the image model does not keep the
+        template's geometry; the seams keep the grid's place. Needs >= 6 labels. Saved (undo:
+        grid_undo) and checked: returns used / dropped labels (left_px = still off after the fit) + grid_check.
+        mode="pinned": take the whole move inside (match the reference's look) but none at the piece's edge (the
+        seams stay); "free": the whole move, edges too; "local": as local=True.
+        mode="bend" (best for F, B, L, R): no lattice is saved; the machine fit itself is bent through the labels
+        (the reference's overall shift / squeeze / tilt left out, only the rows' bending taken; none at the seams,
+        free along an arm covering the piece; eased where it would fold). Skip labels of squares a seam cuts (the
+        shoulder row, the edge columns, the row at the hem): their text is not at the square's centre. Skip a
+        piece whose numbers on the reference are wrong (repeated / out of order)."""
+        def go():
+            svc = get_service()
+            info = svc.grid_labels(template_id, piece, labels, dense, local, mode)
+            return info, svc.grid_view(template_id, piece)
+        info, (png, view) = await call(ctx, go)
+        return [_image(png), TextContent(type="text", text=json.dumps({**info, "view": view}, ensure_ascii=False))]
 
     @server.tool(annotations=READ)
     async def jobs_wait(ctx: Context, job_id: str, timeout_s: float = 30) -> dict:

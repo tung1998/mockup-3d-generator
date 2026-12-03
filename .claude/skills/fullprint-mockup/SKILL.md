@@ -1,0 +1,118 @@
+---
+name: fullprint-mockup
+description: Build an all-over-print (cut-and-sew) mockup template from one garment photo in three checked steps - white garment, panel split, print-template grid (one piece per run of fullprint-grid-piece). Use when asked to build, rebuild or fix a fullprint / AOP mockup template, or to run "bước 1/2/3" of the fullprint app.
+---
+
+# Fullprint mockup: three steps, each checked before the next
+
+Read `../fullprint-edit/rules.md` first: the person's decisions and known pitfalls for every mockup edit.
+
+Server: `fullprint-8090` (http://127.0.0.1:8090, MCP `fullprint`). All tools below are MCP tools of that server;
+the same calls exist on REST (`/templates/{id}/steps/...`, `/templates/{id}/print-grid/{piece}/...`).
+Codex is 0đ and only draws the pictures (steps 1, 2); you (Claude) look, decide and fix. Use the image provider the
+prompt / setup page gives (default codex); never a paid one without asking the person.
+
+Input: a template id (an uploaded photo; `template_create` {image_url} makes one). Output: a published template whose
+pieces carry a checked print grid, plus a short report per step.
+
+## Step 1 - white garment (`step_white`)
+
+1. `step_white` template_id -> job id; `jobs_wait` (60-120 s; repeat until done).
+2. `step_check` step=white. Read the numbers AND look at the picture (original | white | left marks in red).
+   - `aligned` false -> run step 1 again (the AI moved the garment; everything after would be off).
+   - `colour_left` > 0.02 or red patches that are print/dye -> run again (at most 3 times), then report.
+   - Red thin lines along folds, armpits, the hem crease are shadows, not print: fine.
+   - The face/hands may be repainted by the AI; only the garment matters.
+3. Done when `ok` (or only fold shadows are flagged). Never go on with a misaligned white photo.
+
+## The one rule after step 1: only the white photo counts
+
+From step 2 on the template IS the white photo (`white.png` = the template's photo): the map is painted on it, every
+border is judged and fixed on it, the checks score it, the mockup is lit from it. Never line a border up with
+`original.png`: the image model draws the white garment 10-20 px wider at shoulders / sleeves, and that white cloth
+belongs to the pieces. (`aop_view` base `photo` / `white` = the white photo; do not use base `original` to decide.)
+
+## Step 2 - panel split (`step_split`)
+
+1. `step_split` template_id -> job; `jobs_wait` (60-120 s). It keeps step 1's white photo and paints on it.
+   "Redo from scratch" = `fresh: true` (a new picture, not the cached one).
+2. `step_check` step=split: panels found (F, B, L, R, collar, cuff, hem, hood, pocket) with px counts, and the
+   pixel harness's boxes worst first.
+   - A panel missing or tiny (an arm not found, a collar merged into the body) -> look with `aop_view`
+     (base white, fill 0.4) and fix with `labels_edit` / `labels_refine`, then `labels_apply`.
+   - Pixel-exact, ALL round: first the whole garment at fill 0.25 on base white (white cloth left outside a piece
+     shows at once as a pale band), then each `aop_issues` box AND every border (neck, shoulders, both sleeves,
+     sleeve hems, both sides, armpits) at scale 5-9 with `defects: true`. The checks flag look-alikes too: fix only
+     what is wrong when you look.
+   - Fix a border with `labels_drag` (from = a point ON the border, to = where it belongs, radius = the area; one
+     drag every ~10 px along the stretch; `only: ["none"]` when growing), not with polygons guessed by eye. Exact
+     shapes (a skin wedge, a gap) -> `labels_edit` polygon with `only`. Cuff/fingers -> grabcut on that piece.
+   - A border off its line over a long stretch (a seam off the stitches, the outline off the cloth): `seam_graph` (box + level 1-3) shows the borders as lines with numbered points (outline white, `outline: true`; green diamond seam ends slide along the outline); `seam_graph_edit` ops {seam, i, to} / {seam, insert, to} / {seam, points} / {node, to, free?} with the view's `version`; a moved point changes only the border next to it. Edited spans are smooth curves through the points; `{seam, corner: i}` makes a sharp corner (armpit, collar tip). A jagged staircase border: `{seam, smooth: true}` (or `{smooth: "all"}`), then look. Ids can change after an edit: view again. `labels_apply` afterwards smooths / snaps seams, so look once more.
+   - Piece / piece seams (both armholes, the collar seam, cuffs, hem band) must lie ON the stitch line of the white
+     photo - the image model paints them 5-25 px off. Armholes: `labels_refine` method `seam` (piece F, other L / R,
+     band 20, box round the whole armhole) follows the darkest continuous line; then look and `labels_drag` what is
+     left. The collar: `seam` piece collar, other F, band 12, `grow: true` - the border only moves out onto the
+     topstitch (dotted) line under the band; without grow the darker neck shadow inside pulls it in. The inside of
+     the back collar seen above the neckline is collar too. To see stitches on a white
+     garment, zoom 2-4x: the seam is the thin dark line + light ridge running the whole way, folds fade out.
+   - Never cut an occluder (necklace, strap, hand) out of a piece: a hole or a piece cut in two breaks its grid.
+   - Borders are never ragged (harness): `seam`, `labels_drag` and `labels_apply` smooth piece / piece seams
+     (Gaussian majority, sigma 5) and the garment outline (sigma 2) on their own. The check `ragged` (aop_issues,
+     split score "đường giáp mảnh nham nhở") must be ~0 before you report; if not, `labels_refine` method `smooth`
+     on the box. A step or tooth you can see at 3-4x zoom is a defect, even when the score passes.
+   - Smooth is not right: also check WHERE each border sits. Typical misses: a piece over the dark gap between
+     arm and body at the armpit (set those px to none), the garment's dark contour line left outside the outline
+     (notches). `labels_apply` now runs `labels_refine method=outline` (outline onto the white photo's colour
+     change: cloth incl. its dark contour vs skin / wall) on its own; run it by hand on a box to look first. Walk the whole outline and every
+     seam at 3-5x on base white before reporting.
+   - Look the way a person does: start with `user_marks` (spots the person circled in the pixel editor, tool K;
+     fix each, then `mark_done` with a one-line reply), then `border_tour` what=outline and what=seams, page by page
+     (16 zoomed tiles a call, ~0.2 s): note every tile that looks wrong, zoom only those with aop_view. Never guess
+     boxes on the whole-garment view - a 2-5 px error is invisible there.
+   - Seam lines first: after step 2 run `seam_lines` (job, Codex 0đ, ~60-120 s; `jobs_wait`): the image model traces
+     the stitches in red, put back into the photo's frame (`moved_px` ~1) as seamlines.png. From then on
+     `labels_refine seam` follows those lines (twin stitch rows: their middle), `labels_apply` moves every piece /
+     piece seam onto them and the split score counts `off_seam` (must be ~0). Look at it (aop_view defects): the
+     model sometimes misses or invents a line; `fresh: true` draws again.
+   - Requirements the build checks on its own (`labels_apply` runs the harness: drop islands, add cloth left out,
+     peel wall / skin, outline onto the colour change, even bands, flatten wavy seams, smooth): each has a split
+     check that must be ~0: `cloth_out` (cloth strip along the outline with no piece: shoulder tops), `wall_in`
+     (bright saturated wall / skin px labelled garment), `island` (a piece part cut off), `wavy` (a seam that
+     bends with no reason), `uneven` (collar / cuff / hem band not the same width all along), `ragged`, `nick` (1-2 px notch / spike, or a <= 3 px slit of background between two pieces; `fill_nicks` closes them). A band's rim running on past its tip (collar turning behind the neck) joins the band (`band_tip_rims`); after it re-run `grid_auto` for that band.
+     If one stays, fix the harness / the map; never call it done on the score alone.
+   - `labels_apply` (rebuilds and publishes), then `scores` (split AND fit: a border edit can move a fit side) and
+     `print_review` on the whole garment: no white smear outside the pieces, no skin printed.
+3. Done when every garment panel is there and the boxes left are look-alikes. Report what you fixed.
+   Do not report before EVERY score (white, split, reference, fit) passes (>= 90 / ok): keep fixing and re-scoring.
+   A box a check flags that you judge a false alarm: fix the check (with a test), do not leave it.
+
+## Step 3 - print-template grid, ONE PIECE PER RUN
+
+The person's rule: each piece is fitted in its own run of the skill **fullprint-grid-piece** (template_id, piece).
+Do not fit several pieces in one context.
+
+1. List the printable pieces: `template_get` (layers with `printable` and a mesh), e.g. F, L, R, collar, hem,
+   cuffL, cuffR (B only when the photo shows the back).
+2. For each piece, start one run of fullprint-grid-piece with (template_id, piece): a sub-agent, or a workflow step
+   per piece. Give it only those two values; wait for its report. (Under the app's agent run - `POST
+   /templates/{id}/agent`, setup page - the server already starts one `claude -p` per piece: when your prompt says
+   "Do ONLY step 1/2", stop after that step.)
+3. Collect the reports: per piece `ok`, seam offset median/p90, what was changed, what is left.
+4. `mockup_render` the template with `print-template:<kind>/numbered.jpg` (design mode printFile) and look at the
+   whole garment once: the numbered squares should run on across seams the way the garment is cut.
+
+## Report (to the person, short, in their language)
+
+Per step: done / redone n times / fixed what; per piece of step 3: ok or the issue left (side, px). Link the app
+page `http://localhost:8090/app#/t/<id>/fit`.
+
+## Known limits (do not loop on these)
+
+- A sleeve's top row of grid meets in one point at the shoulder (the sleeve cap): expected.
+- The machine's grid for an arm bent across the body (R on b9b86f833b35) folds; fix it by hand in the piece run
+  (move / smooth the folded block) or report it.
+- `aop_issues` / `quality.py` measure silhouette, not seams: always look at the pictures.
+- The `aligned` check of step 1 compares white with original once; after that the original is not used.
+- After a new split, the saved bend labels (`grid_labels mode=bend`, print_bend.json) belong to the old map: drop
+  them and read the labels again on the reference.
+- Soft, blurred garment edges leave 1-2 px of fringe either way (a hard map; alpha edges are not built yet).

@@ -22,6 +22,15 @@ def _allowed(header: str | None, token: str | None) -> bool:
     return hmac.compare_digest(given.encode(), token.encode())
 
 
+def app_from_env() -> FastAPI:
+    """`fullprint serve --reload`'s app factory: the options from FULLPRINT_SERVE (JSON, set by the CLI)."""
+    import json
+    import os
+
+    o = json.loads(os.environ["FULLPRINT_SERVE"])
+    return create_app(Path(o["root"]), [Path(r) for r in o["read_roots"]], o.get("token"))
+
+
 def create_app(root: Path, read_roots: list[Path] | None = None, token: str | None = None,
                service: Service | None = None) -> FastAPI:
     svc = service or Service(root, read_roots)

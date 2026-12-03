@@ -16,6 +16,7 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--read-root", type=Path, action="append", default=[],
                        help="a folder local image paths may be read from (repeatable; default none)")
     serve.add_argument("--token", default=None, help="require Authorization: Bearer <token> (or MOCKGEN_AOP_TOKEN)")
+    serve.add_argument("--reload", action="store_true", help="dev: restart on code changes under fullprint/")
     imp = sub.add_parser("import", help="register a template JSON (its relative paths read from its folder)")
     imp.add_argument("template", type=Path)
     imp.add_argument("--root", type=Path, default=None, help=root_help)
@@ -45,6 +46,13 @@ def main(argv=None) -> int:
         token = args.token or os.environ.get("MOCKGEN_AOP_TOKEN") or None
         if not token and args.host not in ("127.0.0.1", "localhost"):
             raise SystemExit("a server on a public address needs --token (or MOCKGEN_AOP_TOKEN)")
+        if args.reload:  # uvicorn reloads an import string: hand the options over through the environment
+            os.environ["FULLPRINT_SERVE"] = json.dumps({"root": str(root), "read_roots": [str(r) for r in args.read_root],
+                                                        "token": token})
+            uvicorn.run("fullprint.server:app_from_env", factory=True, host=args.host, port=args.port, reload=True,
+                        timeout_graceful_shutdown=2,  # an open MCP stream would hold a reload forever
+                        reload_dirs=[str(Path(__file__).parent)])
+            return 0
         uvicorn.run(create_app(root, args.read_root, token), host=args.host, port=args.port)
         return 0
     if args.cmd == "print-template":

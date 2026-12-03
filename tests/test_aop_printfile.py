@@ -131,8 +131,10 @@ def test_fit_map_lays_the_seam_outline_along_the_piece():
     top = m[0]
     assert abs(top[0, 0] - 1000) < 6 and abs(top[-1, 0] - 1400) < 6
     assert np.allclose(m[:, 0, 1], np.linspace(2000, 2800, 33), atol=1)  # down: unchanged
-    sleeve = printfile.fit_map(poly, box, uv, tris, "L", grid=33)  # a sleeve: its front half, the middle of the width
-    assert abs(sleeve[0, 0, 0] - 1100) < 6 and abs(sleeve[0, -1, 0] - 1300) < 6
+    sleeve = printfile.fit_map(poly, box, uv, tris, "L", grid=33)  # a left sleeve, front view: its left half
+    assert abs(sleeve[0, 0, 0] - 1000) < 6 and abs(sleeve[0, -1, 0] - 1200) < 6
+    side = printfile.fit_map(poly, box, uv, tris, "L", grid=33, vis=printfile.sleeve_span("L", 1))  # side-on: middle
+    assert abs(side[0, 0, 0] - 1100) < 6 and abs(side[0, -1, 0] - 1300) < 6
 
 
 def test_fit_grid_round_trips_the_machine_fit_and_follows_a_drag():
@@ -148,3 +150,188 @@ def test_fit_grid_round_trips_the_machine_fit_and_follows_a_drag():
     # the grid shifted 10 px right on the photo: each piece point now takes the template from 0.1 of the box left
     st = printfile.grid_map(g + (10, 0), 2, 2, mesh, grid=5)
     assert np.allclose(st[2, 2], [0.4, 0.5], atol=1e-6)
+
+
+def test_band_grid_follows_a_curved_strip():
+    """A collar-like arc: the lattice runs along it, top row on the free (inner) edge for a collar, sewn row on the
+    side touching the rest of the garment."""
+    import cv2
+    import numpy as np
+
+    from fullprint import printfile as pf
+
+    h, w = 400, 600
+    mask = np.zeros((h, w), np.uint8)
+    cv2.ellipse(mask, (300, 50), (220, 220), 0, 20, 160, 1, 40)  # a U-shaped band (thick 40 px)
+    body = np.zeros((h, w), np.uint8)
+    cv2.ellipse(body, (300, 50), (300, 300), 0, 0, 180, 1, -1)
+    body[mask > 0] = 0
+    cv2.ellipse(body, (300, 50), (200, 200), 0, 0, 180, 0, -1)  # only outside the band's outer arc
+    g = pf.band_grid(mask, body, 12, 2, attach="bottom").reshape(3, 13, 2)
+    r = np.hypot(g[..., 0] - 300, g[..., 1] - 50)
+    assert g[0, 0, 0] < g[0, -1, 0]                     # left to right
+    assert r[0].mean() < r[-1].mean()                   # top row inner (free) edge, bottom row outer (sewn)
+    assert np.all(np.abs(r[1, 1:-1] - 220) < 6)         # the middle row runs along the band's middle (round caps aside)
+
+
+def test_design_from_one_image_per_piece(tmp_path):
+    """POST /print-designs {pieces}: each image covers its piece's box (ribs on top); replacing keeps the rest."""
+    import io
+
+    root = tmp_path / "aop"
+    d = root / "print-templates" / "sweat"
+    d.mkdir(parents=True)
+    (d / "spec.json").write_text(json.dumps(spec()))
+    with TestClient(create_app(root), base_url="http://127.0.0.1:8090") as c:
+        slots = c.get("/print-templates/sweat/design-slots").json()["slots"]
+        assert {"front", "back", "front.band", "front.collar", "lsleeve.band"} <= set(slots)
+        red, blue = data_url(Image.new("RGB", (30, 60), (255, 0, 0))), data_url(Image.new("RGB", (50, 10), (0, 0, 255)))
+        assert c.post("/print-designs", json={"kind": "sweat", "pieces": {"nope": red}}).status_code == 422
+        a = c.post("/print-designs", json={"kind": "sweat", "name": "a", "pieces": {"front": red, "front.band": blue}}).json()
+        assert a["pieces"] == ["front", "front.band"]
+        assert c.get(f"/print-designs/{a['id']}/pieces/front").status_code == 200
+        img = np.asarray(Image.open(io.BytesIO(c.get(f"/print-designs/{a['id']}/image").content)).convert("RGB")).astype(int)
+        assert abs(img[200, 350] - (255, 0, 0)).max() < 40      # the front box: red
+        assert abs(img[380, 350] - (0, 0, 255)).max() < 40      # its hem band: blue over it
+        assert img[200, 600].min() > 215                       # the back: no image, white
+        b = c.post("/print-designs", json={"kind": "sweat", "name": "b", "replaces": a["id"],
+                                          "pieces": {"back": red, "front.band": None}}).json()
+        assert b["id"] != a["id"] and b["pieces"] == ["back", "front"]
+        assert [x["id"] for x in c.get("/print-designs?kind=sweat").json()] == [b["id"]]
+        img = np.asarray(Image.open(io.BytesIO(c.get(f"/print-designs/{b['id']}/image").content)).convert("RGB")).astype(int)
+        assert img[380, 350].min() > 215                       # the dropped hem band is blank, not the front under it
+
+
+def test_place_image_moves_scales_and_rotates():
+    """A piece image laid in its box: default cover-fit; offset / scale / rotation as `place` says; white outside."""
+    from fullprint.printfile import place_image
+
+    im = Image.new("RGB", (100, 100), (255, 0, 0))
+    im.paste((0, 0, 255), (0, 0, 50, 100))  # left half blue
+    a = np.asarray(place_image(im, 200, 100)).astype(int)  # cover: 200 wide, top / bottom cropped
+    assert abs(a[50, 20] - (0, 0, 255)).max() < 30 and abs(a[50, 180] - (255, 0, 0)).max() < 30
+    b = np.asarray(place_image(im, 200, 100, {"x": 0.5, "s": 0.5})).astype(int)  # half size, centre moved right
+    assert b[50, 20].min() > 240                            # the left is empty now: white
+    assert abs(b[50, 170] - (0, 0, 255)).max() < 30           # spans 150..250: its blue left half shows
+    c = np.asarray(place_image(im, 100, 100, {"r": 180})).astype(int)  # turned over: blue on the right
+    assert abs(c[50, 80] - (0, 0, 255)).max() < 30 and abs(c[50, 20] - (255, 0, 0)).max() < 30
+    d = np.asarray(place_image(im, 100, 100, {"r": 90})).astype(int)  # clockwise: the left half goes to the top
+    assert abs(d[20, 50] - (0, 0, 255)).max() < 30 and abs(d[80, 50] - (255, 0, 0)).max() < 30
+
+
+def test_harmonic_sleeve_fit_lays_armhole_and_cuff_on_their_seams_without_folds():
+    # a straight sleeve piece (photo x 100..200, y 0..400): the body (F) along its left side at the top, the cuff
+    # under it; the template sleeve is a box. The harmonic fit lays the piece's cuff side on the template's bottom,
+    # the shoulder tip on the top, and folds nowhere
+    from fullprint.layers import NAMES
+    from fullprint.template import TriMesh
+    xs, ys = np.linspace(100, 200, 6), np.linspace(0, 400, 21)
+    pts = [(float(x), float(y)) for y in ys for x in xs]
+    nx = len(xs)
+    tris = []
+    for r in range(len(ys) - 1):
+        for c in range(nx - 1):
+            i = r * nx + c
+            tris += [(i, i + 1, i + nx + 1), (i, i + nx + 1, i + nx)]
+    rest = [((x - 100) / 100, y / 400) for x, y in pts]
+    mesh = TriMesh(base=pts, points=pts, rest=rest, triangles=tris, boundary=[])
+    lab = np.zeros((420, 300), np.int32)
+    lab[0:400, 100:201] = NAMES.index("R") + 1
+    lab[0:400, 60:100] = NAMES.index("F") + 1
+    lab[400:420, 100:201] = NAMES.index("cuff") + 1
+    poly = [(0, 0), (1000, 0), (1000, 2000), (0, 2000)]
+    T = printfile.harmonic_fit(poly, [0, 0, 1000, 2000], mesh, "R", vis=(0.5, 1.0), labels=lab)
+    P, tr = mesh.verts(), mesh.tris()
+    d1, d2 = T[tr[:, 1]] - T[tr[:, 0]], T[tr[:, 2]] - T[tr[:, 0]]
+    area = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+    assert (area * np.sign(np.median(area)) >= -1e-3).all()  # none turned over (a corner's sliver may lie flat)
+    bottom = [i for i, (x, y) in enumerate(pts) if y == 400]
+    assert np.allclose(T[bottom, 1], 2000, atol=15)
+    assert T[:, 0].min() >= 495 and T[:, 0].max() <= 1005  # the visible half only
+
+
+def test_piece_files_cut_the_templates_pieces_from_the_design():
+    from PIL import Image
+    spec = {"canvas": [1000, 500], "pieces": {"front": {"outline": [100, 50, 400, 400], "body": [100, 50, 400, 350],
+            "band": [100, 400, 400, 50], "collar": [200, 40, 200, 20], "box": [100, 50, 400, 400],
+            "polygon": [(100, 50), (500, 50), (500, 450), (300, 450)]}}}
+    img = Image.new("RGB", (500, 250), (10, 200, 30))  # half the canvas size
+    files = {p: (im, box) for p, im, box in printfile.piece_files(spec, img, ["F", "hem"])}
+    im, box = files["F"]
+    assert box == [100, 50, 400, 350] and im.size == (200, 175)
+    a = np.asarray(im)[..., 3]
+    assert a[5, 195] == 255 and a[170, 3] == 0  # inside / outside the cut line (the slanted left side)
+    assert np.asarray(files["hem"][0])[..., 3].min() == 255  # a band: its whole box
+
+
+def test_harmonic_tee_sleeve_finds_its_opening_without_a_cuff():
+    # as above with no cuff under the piece: the opening is the run between the two corners far from the armhole
+    from fullprint.layers import NAMES
+    from fullprint.template import TriMesh
+    xs, ys = np.linspace(0, 1, 6), np.linspace(0, 200, 11)
+    # a tee-like sleeve: the outer side slants out towards the opening, so the shoulder corner is blunt
+    pts = [(float(100 + u * (40 + 60 * y / 200 + 60 * (y / 200) ** 4)), float(y)) for y in ys for u in xs]
+    nx = len(xs)
+    tris = []
+    for r in range(len(ys) - 1):
+        for c in range(nx - 1):
+            i = r * nx + c
+            tris += [(i, i + 1, i + nx + 1), (i, i + nx + 1, i + nx)]
+    mesh = TriMesh(base=pts, points=pts, rest=[(u, y / 200) for y in ys for u in xs], triangles=tris, boundary=[])
+    lab = np.zeros((220, 300), np.int32)
+    lab[0:201, 100:261] = NAMES.index("R") + 1
+    lab[0:100, 60:100] = NAMES.index("F") + 1  # the armhole: the upper half of the left side
+    loop = printfile._boundary_loop(mesh.tris())
+    xy = mesh.verts()[loop]
+    arm, cuff = printfile._photo_parts(xy, lab, NAMES.index("R") + 1, [NAMES.index("F") + 1], [NAMES.index("cuff") + 1])
+    assert arm and not cuff
+    op = printfile._opening(xy, printfile._trim_armhole(xy, arm, 1.0))
+    ids = (op[0] + np.arange(op[1])) % len(loop)
+    assert (xy[ids, 1] >= 180).all() and (xy[ids, 1] == 200).mean() > 0.6  # the bottom edge (a corner px off)
+    T = printfile.harmonic_fit([(0, 0), (1000, 0), (1000, 1000), (0, 1000)], [0, 0, 1000, 1000], mesh, "R",
+                               vis=(0.5, 1.0), labels=lab)
+    bottom = [i for i, (x, y) in enumerate(pts) if y == 200]
+    assert np.allclose(T[bottom, 1], 1000, atol=15)
+
+
+def test_boundary_loop_passes_through_a_pinch_vertex():
+    import numpy as np
+    from fullprint import printfile
+    # two squares (two triangles each) touching at vertex 2: the outline runs through it twice
+    tris = np.array([[0, 1, 2], [0, 2, 3], [2, 4, 5], [2, 5, 6]])
+    loop = printfile._boundary_loop(tris)
+    assert sorted(set(loop.tolist())) == [0, 1, 2, 3, 4, 5, 6]
+    assert len(loop) == 8
+
+
+def test_bend_fit_moves_inside_keeps_edge_and_never_folds():
+    import numpy as np
+    from fullprint import printfile
+
+    class M:  # a 21 x 21 square mesh, photo px = template px
+        def __init__(self):
+            xs, ys = np.meshgrid(np.linspace(0, 400, 21), np.linspace(0, 400, 21))
+            self.v = np.c_[xs.ravel(), ys.ravel()]
+            t = []
+            for r in range(20):
+                for c in range(20):
+                    a = r * 21 + c
+                    t += [[a, a + 1, a + 22], [a, a + 22, a + 21]]
+            self.t = np.array(t)
+
+        def verts(self):
+            return self.v
+
+        def tris(self):
+            return self.t
+    m = M()
+    T = m.verts().copy()
+    # the square at template (200, 200) was read 60 px higher: far more than the gap to the edge allows unfolded
+    out = printfile.bend_fit(T, m, [[[200, 200], [200, 140]], [[200, 300], [200, 280]], [[100, 200], [100, 190]]])
+    loop = printfile._boundary_loop(m.tris())
+    assert np.allclose(out[loop], T[loop])  # the edge (seams) stays
+    centre = int(np.argmin(np.hypot(*(m.verts() - (200, 140)).T)))
+    assert out[centre][1] > 150  # pulled toward the read place: the template point there is now lower
+    a, b, c = out[m.t[:, 0]], out[m.t[:, 1]], out[m.t[:, 2]]
+    area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
+    assert (area > 0).all()

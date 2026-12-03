@@ -232,3 +232,191 @@ def test_merge_crops_takes_the_finer_borders():
     out = merge_crops(full, crops)
     assert set(np.unique(out)) == {0, 1, 3}
     assert int(np.argmax(out[20] == 3)) in (41, 42, 43)
+
+
+def test_drag_moves_only_the_piece_border_inside_the_area():
+    import numpy as np
+    from fullprint import pixels
+    from fullprint.layers import NAMES
+    lab = np.zeros((100, 100), np.uint8)
+    F = NAMES.index("F") + 1
+    lab[:, :50] = F  # border at x = 50
+    out = pixels.drag(lab, "F", (50, 50), (60, 50), radius=20)
+    assert (out[50, 50:60] == F).all()  # pushed out 10 px at the drag point
+    assert (out[10, :] == lab[10, :]).all() and (out[90, :] == lab[90, :]).all()  # outside the area: untouched
+    row = [int((out[y] == F).sum()) for y in (50, 40, 34)]
+    assert row[0] > row[1] > row[2] >= 50  # fading towards the rim
+    import pytest
+    with pytest.raises(pixels.PixelError):
+        pixels.drag(lab, "F", (50, 50), (64, 50), radius=20)  # too long for the area
+
+
+def test_refine_seam_moves_the_piece_border_onto_the_stitch_line():
+    import numpy as np
+    from fullprint import pixels
+    h, w = 80, 80
+    photo = np.full((h, w, 3), 230, np.uint8)
+    photo[:, 44:46] = 120  # the stitch line, 12 px right of the painted border
+    lab = np.zeros((h, w), np.uint8)
+    lab[:, :32] = pixels.label_value("F")
+    lab[:, 32:] = pixels.label_value("L")
+    out = pixels.refine_seam(lab, photo, [0, 0, w, h], "F", "L", band=18, smooth=6)
+    cols = [int((out[y] == pixels.label_value("F")).sum()) for y in range(25, 55)]
+    assert all(40 <= c <= 48 for c in cols), cols
+    assert set(np.unique(out)) <= {pixels.label_value("F"), pixels.label_value("L")}
+
+
+def test_smooth_seams_removes_steps_but_keeps_the_outline():
+    lab = np.zeros((80, 80), np.int32)
+    lab[10:70, 10:70] = 1
+    lab[10:70, 40:70] = 2
+    for y in range(10, 70, 6):  # 3 px steps and teeth along the F/B seam
+        lab[y:y + 3, 37:40] = 2
+        lab[y + 3:y + 4, 40:43] = 1
+    assert pixels.ragged_seams(lab).sum() > 50
+    out = pixels.smooth_seams(lab)
+    assert ((out > 0) == (lab > 0)).all()  # the garment outline is untouched
+    assert pixels.ragged_seams(out).sum() < 10
+    cols = [np.flatnonzero(out[y, 10:70] == 2)[0] + 10 for y in range(20, 60)]
+    assert max(cols) - min(cols) <= 1  # one straight seam
+
+
+def test_smooth_seams_keeps_a_thin_strip():
+    lab = np.zeros((60, 60), np.int32)
+    lab[5:55, 5:55] = 1
+    lab[5:55, 29:33] = 5  # a 4 px collar-like strip
+    out = pixels.smooth_seams(lab)
+    assert (out == 5).sum() >= 0.75 * (lab == 5).sum()
+
+
+def test_smooth_outline_fills_notches_and_keeps_the_shape():
+    lab = np.zeros((80, 80), np.int32)
+    lab[10:70, 10:60] = 1
+    for y in range(14, 66, 5):  # 2 px notches and teeth along the right edge
+        lab[y:y + 2, 58:60] = 0
+        lab[y + 2:y + 3, 60:62] = 1
+    out = pixels.smooth_outline(lab)
+    assert pixels.ragged_outline(out).sum() < pixels.ragged_outline(lab).sum() / 3
+    assert abs(int((out > 0).sum()) - 60 * 50) < 120  # same size
+    assert out[40, 30] == 1 and out[40, 70] == 0
+
+
+def test_snap_outline_moves_the_outline_onto_the_colour_change():
+    photo = np.zeros((60, 60, 3), np.uint8)
+    photo[:] = (205, 157, 111)  # skin
+    photo[:, :30] = (235, 235, 235)  # white cloth up to x 30
+    photo[:, 14:28] = (150, 138, 130)  # in shade towards the side
+    photo[:, 28:30] = (110, 80, 60)  # its dark contour line
+    lab = np.zeros((60, 60), np.int32)
+    lab[:, :27] = 1  # the map stops 3 px short, before the contour
+    lab[20:30, 27:33] = 1  # and spills 3 px onto skin here
+    out = pixels.snap_outline(lab, photo)
+    rows = [np.flatnonzero(out[y] > 0).max() for y in range(5, 55)]
+    assert all(28 <= r <= 29 for r in rows), rows
+
+
+def test_wall_strip_labelled_garment_is_peeled_and_not_regrown():
+    # a beige wall strip (bright, saturated) between the white cloth and a dark door frame: the outside mean is
+    # dragged dark, so the colour rule alone keeps the strip; the wall rule peels it
+    photo = np.zeros((80, 80, 3), np.uint8)
+    photo[:] = (90, 50, 30)  # dark frame
+    photo[:, :46] = (170, 120, 82)  # beige wall strip x 40-45
+    photo[:, :40] = (225, 222, 220)  # white cloth up to x 40
+    photo[:, 36:40] = (150, 138, 130)  # cloth in shade
+    lab = np.zeros((80, 80), np.int32)
+    lab[:, :44] = 1  # the map takes 4 px of wall
+    assert pixels.tinted_edge(lab, photo).sum() > 0
+    out = pixels.snap_outline(lab, photo)
+    rows = [np.flatnonzero(out[y] > 0).max() for y in range(10, 70)]
+    assert all(38 <= r <= 40 for r in rows), rows
+    assert pixels.tinted_edge(out, photo).sum() == 0
+
+
+def test_wall_rule_leaves_a_coloured_garment_alone():
+    photo = np.zeros((80, 80, 3), np.uint8)
+    photo[:] = (230, 230, 230)
+    photo[:, :40] = (200, 40, 40)  # red cloth
+    lab = np.zeros((80, 80), np.int32)
+    lab[:, :40] = 1
+    assert pixels.tinted_edge(lab, photo).sum() == 0
+
+
+def test_shaded_side_next_to_skin_is_cloth():
+    # the body's side turning away beside an arm: grey, dark (V 60-120), barely tinted, then saturated skin
+    photo = np.zeros((80, 80, 3), np.uint8)
+    photo[:] = (150, 100, 70)  # skin, S ~136
+    photo[:, :40] = (230, 230, 230)  # lit white cloth
+    for i, x in enumerate(range(32, 40)):  # its shaded side, darkening
+        v = 125 - 8 * i
+        photo[:, x] = (v, v - 8, v - 14)
+    lab = np.zeros((80, 80), np.int32)
+    lab[:, :32] = 1  # the map stops where the cloth gets dark
+    out = pixels.snap_outline(lab, photo)
+    rows = [np.flatnonzero(out[y] > 0).max() for y in range(10, 70)]
+    assert all(r >= 37 for r in rows), rows
+    # a 1 px blended rim next to skin is not a strip left out
+    lab2 = np.zeros((80, 80), np.int32)
+    lab2[:, :39] = 1
+    assert pixels.cloth_left_out(lab2, photo).sum() == 0
+
+
+def test_marks_and_border_tour(built):
+    app, c, d = built
+    m = c.post("/templates/auto/marks", json={"box": [120, 40, 80, 90], "note": "lệch"}).json()
+    assert m["box"] == [80, 40, 120, 90] and not m["done"]
+    assert len(c.get("/templates/auto/marks").json()) == 1
+    svc = app.state.aop
+    png, info = svc.marks_view("auto")
+    assert png[:4] == b"\x89PNG" and len(info["marks"]) == 1
+    svc.mark_update("auto", m["id"], done=True, reply="đã sửa")
+    assert svc.marks("auto", open_only=True) == []
+    png, info = svc.border_tour("auto", "all")
+    assert png[:4] == b"\x89PNG" and info["tiles"] >= 1 and info["pages"] >= 1
+    assert c.post(f"/templates/auto/marks/{m['id']}", json={"delete": True}).json() == {"deleted": m["id"]}
+
+
+def test_fill_nicks_closes_notches_spikes_and_slits():
+    from fullprint import pixels as P
+    lab = np.zeros((40, 40), np.int32)
+    lab[5:35, 5:20] = 1
+    lab[5:35, 20:35] = 4
+    lab[12, 20:22] = 1            # 2 px tooth of piece 1 into piece 4
+    lab[20:22, 5] = 0             # 2 px notch into the outline
+    lab[5, 10] = 0
+    lab[4, 25] = 4                # 1 px spike out of the outline
+    lab[3:15, 19:22] = 0          # a 3 px slit of background between the two pieces
+    lab[3:5, :] = 0
+    lab[4, 25] = 4
+    assert P.nicks(lab).any()
+    out = P.fill_nicks(lab)
+    assert not P.nicks(out).any()
+    assert (out[5:15, 19:22] > 0).all()          # slit closed
+    assert out[20, 5] == 1 and out[4, 25] == 0   # notch filled, spike gone
+    assert (P.fill_nicks(out) == out).all()      # no drift
+    # a smooth diagonal staircase and a wide gap are left alone
+    clean = np.zeros((40, 40), np.int32)
+    for y in range(40):
+        clean[y, : 5 + y // 2] = 1
+        clean[y, 5 + y // 2 + 6:] = 3
+    assert not P.nicks(clean).any()
+    assert (P.fill_nicks(clean) == clean).all()
+
+
+def test_band_tip_rim_joins_collar_but_not_a_crossing_chain():
+    from fullprint import pixels as P
+    h, w = 60, 80
+    photo = np.full((h, w, 3), (200, 150, 110), np.uint8)       # skin, saturated
+    lab = np.zeros((h, w), np.int32)
+    col = P.label_value("collar")
+    for y in range(30, 60):                                     # a collar band ending in a point at the top
+        x0 = 10 + (60 - y) // 2
+        lab[y, x0:x0 + 8] = col
+    ys, xs = np.nonzero(lab == col)
+    photo[ys, xs] = (235, 235, 235)
+    for i in range(14):                                         # its rim running on past the tip, 2 px thick
+        photo[29 - i // 2:31 - i // 2, 27 + i] = (232, 232, 232)
+    for y in range(35, 55):                                     # a chain crossing the band's inner edge
+        photo[y, 30:32] = (225, 225, 225)
+    rim = P.band_tip_rims(lab, photo)
+    assert rim[22:31, 27:41].sum() >= 10
+    assert not rim[35:55, 30:32].any()

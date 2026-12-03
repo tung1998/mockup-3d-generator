@@ -10,9 +10,16 @@ step 3     PUT|DELETE /templates/{id}/pieces/{pid}/blocks/{size}, POST /template
 render     GET /templates/{id}/preview?overlay=checker|grid|masks|garment|shading|checker+grid, POST /render,
            GET|PUT /templates/{id}/labels (the pixel panel map), POST /print-files, GET /jobs/{id}, GET /jobs/{id}/files/{name}, POST /batch
 print tpl  GET /print-templates, GET /print-templates/{kind}, GET /print-templates/{kind}/files/{name},
-           GET|PUT /templates/{id}/print-grid/{piece} (step 3's fit grid: template lattice nodes on the photo)
+           GET|PUT /settings (the setup page: image provider, agent runner, API keys as `secrets`) + POST /settings/test/{name} + GET /settings/status; POST|GET /templates/{id}/agent; GET|POST|DELETE /templates/{id}/chat (+ /stop: the detail page's chat)
+POST /templates/{id}/steps/white|split (one build step, a job) + GET .../steps/white|split/check (?view=1: a picture)
+GET /templates/{id}/print-grid/{piece}/check (?view=1) + POST .../auto | edit {ops} | undo (step 3, one piece)
+GET /templates/{id}/print-review ?piece= &box=x0,y0,x1,y1 &design= &defects=0 &info=1 (the numbered squares
+    rendered, print defects tinted and numbered)
+GET|PUT /templates/{id}/print-grid/{piece} (step 3's fit grid: template lattice nodes on the photo)
            GET /templates/{id}/print-template?kind= (its print template + each piece's box on it)
-designs    GET /print-designs?kind=, POST /print-designs {kind, name, image}, DELETE /print-designs/{id},
+designs    GET /print-designs?kind=, POST /print-designs {kind, name, image} | {kind, name, pieces: {slot: image},
+           replaces?}, DELETE /print-designs/{id}, GET /print-templates/{kind}/design-slots,
+           GET /print-designs/{id}/pieces/{slot},
            GET /print-designs/{id}/image?small=1 (the design library: whole-canvas images, used as print-design:<id>)
 
 A refusal is `{"error": message}` with its status (404 unknown, 409 exists, 422 a bad field)."""
@@ -37,6 +44,10 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
         if not isinstance(data, kind):
             raise AopError(f"the body must be a JSON {'object' if kind is dict else 'list'}")
         return data
+
+    async def opt_body(request: Request) -> dict:
+        """A JSON object body, or {} when there is none."""
+        return await body(request) if (await request.body()).strip() else {}
 
     async def call(fn, *args):
         try:
@@ -190,7 +201,9 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
                 return result
             return Response(result, media_type="image/png", headers={
                 "Content-Disposition": f'inline; filename="{template_id}-{name}.png"'})
-        if name not in ("original", "white", "paint"):
+        if name == "grid_ref_template":  # the reference job's input: made on the first look
+            await call(svc(request).grid_reference_input, template_id)
+        if name not in ("original", "white", "paint", "grid_ref", "grid_ref_template"):
             raise AopError("file not found", 404)
 
         def go():
@@ -228,6 +241,21 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
         """{image: data URL of the painted map, publish?}: pieces, meshes, seams, light rebuilt from it (no AI)."""
         return await call(svc(request).put_labels, template_id, await body(request))
 
+    @route("GET", "/templates/{template_id}/marks")
+    async def marks_list(request, template_id):
+        return await call(lambda: svc(request).marks(template_id))
+
+    @route("POST", "/templates/{template_id}/marks")
+    async def marks_add(request, template_id):
+        b = await body(request)
+        return await call(lambda: svc(request).mark_add(template_id, b.get("box"), b.get("note", "")))
+
+    @route("POST", "/templates/{template_id}/marks/{mark_id}")
+    async def marks_update(request, template_id, mark_id):
+        b = await body(request)
+        return await call(lambda: svc(request).mark_update(template_id, mark_id, b.get("done"), b.get("reply"),
+                                                           bool(b.get("delete", False))))
+
     @route("POST", "/templates/{template_id}/pixels/view")
     async def pixels_view(request, template_id):
         """{box?, scale?, base?, fill?, outline?, grid?, marks?}: a zoomed PNG of the panel map (X-View-Info: JSON)."""
@@ -262,7 +290,39 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
     async def labels_refine(request, template_id):
         b = await body(request)
         return await call(lambda: svc(request).labels_refine(template_id, b.get("box"), b.get("method", "snap"),
-                                                             b.get("piece"), b.get("radii"), int(b.get("band", 6))))
+                                                             b.get("piece"), b.get("radii"), int(b.get("band", 6)),
+                                                             other=b.get("other"), grow=bool(b.get("grow", False)),
+                                                             use_lines=bool(b.get("use_lines", True))))
+
+    @route("POST", "/templates/{template_id}/seam-lines")
+    async def seam_lines(request, template_id):
+        b = await body(request)
+        return await call(lambda: svc(request).seam_lines_job(template_id, b.get("provider", "codex"),
+                                                              fresh=bool(b.get("fresh", False))))
+
+    @route("POST", "/templates/{template_id}/labels/drag")
+    async def labels_drag(request, template_id):
+        b = await body(request)
+        return await call(lambda: svc(request).labels_drag(template_id, b.get("piece", ""), b.get("drags"),
+                                                           float(b.get("radius", 20)), b.get("only"), b.get("note", "")))
+
+    @route("GET", "/templates/{template_id}/seam-graph")
+    async def seam_graph(request, template_id):
+        q = request.query_params
+        box = [float(v) for v in q["box"].split(",")] if q.get("box") else None
+        image = q.get("format", "json") == "png"
+        result = await call(lambda: svc(request).seam_graph(template_id, q.get("level", 1), box,
+                                                            float(q["scale"]) if q.get("scale") else None,
+                                                            q.get("base", "white"), image=image))
+        if isinstance(result, Response):
+            return result
+        return png(result[0], {"Cache-Control": "no-store"}) if image else result[1]
+
+    @route("POST", "/templates/{template_id}/seam-graph")
+    async def seam_graph_edit(request, template_id):
+        b = await body(request)
+        return await call(lambda: svc(request).seam_graph_edit(template_id, b.get("ops"), b.get("level", 1),
+                                                               b.get("version"), b.get("note", "")))
 
     @route("POST", "/templates/{template_id}/labels/undo")
     async def labels_undo(request, template_id):
@@ -292,6 +352,20 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
         result = await call(go)
         if isinstance(result, Response):
             return result
+        if request.query_params.get("src") == "ref":  # the reference picture (numbered squares) cut to the piece
+            def ref():
+                from PIL import Image
+                import io
+                lay = Image.open(result).convert("RGBA")
+                f = svc(request)._dir(template_id) / "grid_ref.png"
+                if not f.is_file():
+                    raise AopError("no reference picture", 404)
+                im = Image.open(f).convert("RGB").resize(lay.size, Image.LANCZOS).convert("RGBA")
+                im.putalpha(lay.getchannel("A"))
+                buf = io.BytesIO()
+                im.save(buf, "PNG")
+                return Response(buf.getvalue(), media_type="image/png")
+            return await call(ref)
         if request.query_params.get("crop"):  # only the panel's box (a thumbnail); the full frame stacks in an editor
             def crop():
                 from PIL import Image
@@ -340,6 +414,15 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
     async def add_print_design(request):
         return await call(svc(request).add_print_design, await body(request))
 
+    @route("GET", "/print-templates/{kind}/design-slots")
+    async def print_design_slots(request, kind):
+        return await call(svc(request).print_design_slots, kind)
+
+    @route("GET", "/print-designs/{design_id}/pieces/{slot}")
+    async def print_design_piece(request, design_id, slot):
+        result = await call(svc(request).print_design_piece, design_id, slot)
+        return result if isinstance(result, Response) else FileResponse(result, media_type="image/jpeg")
+
     @route("DELETE", "/print-designs/{design_id}")
     async def delete_print_design(request, design_id):
         return await call(svc(request).delete_print_design, design_id)
@@ -362,6 +445,148 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
     @route("PUT", "/templates/{template_id}/print-grid/{piece}")
     async def set_print_grid(request, template_id, piece):
         return await call(svc(request).set_print_grid, template_id, piece, await body(request))
+
+    # --- setup (who does what) and the agent run --------------------------------------------------------------------------
+    @route("GET", "/settings")
+    async def get_settings(request):
+        return await call(svc(request).settings)
+
+    @route("PUT", "/settings")
+    async def put_settings(request):
+        return await call(svc(request).set_settings, await body(request))
+
+    @route("GET", "/settings/status")
+    async def settings_status(request):
+        return await call(svc(request).settings_status)
+
+    @route("POST", "/settings/test/{name}")
+    async def settings_test(request, name):
+        return await call(svc(request).settings_test, name)
+
+    @route("GET", "/settings/image-models/{provider}")
+    async def settings_image_models(request, provider):
+        from fullprint.ai import models
+        return await call(models.image_models, provider)
+
+    @route("GET", "/templates/{template_id}/chat")
+    async def chat_get(request, template_id):
+        return await call(svc(request).chat, template_id)
+
+    @route("POST", "/templates/{template_id}/chat")
+    async def chat_send(request, template_id):
+        return await call(svc(request).chat_send, template_id, await body(request))
+
+    @route("POST", "/templates/{template_id}/chat/stop")
+    async def chat_stop(request, template_id):
+        return await call(svc(request).chat_stop, template_id)
+
+    @route("DELETE", "/templates/{template_id}/chat")
+    async def chat_clear(request, template_id):
+        return await call(svc(request).chat_clear, template_id)
+
+    @route("POST", "/templates/{template_id}/agent")
+    async def agent_run(request, template_id):
+        b = await opt_body(request)
+        return await call(svc(request).agent_job, template_id, b.get("steps"), b.get("pieces"))
+
+    @route("GET", "/templates/{template_id}/agent")
+    async def agent_state(request, template_id):
+        return await call(svc(request).agent_state, template_id)
+
+    # --- the three build steps one at a time, each checked (fullprint/checks.py) ----------------------------------------
+    @route("POST", "/templates/{template_id}/steps/white")
+    async def step_white(request, template_id):
+        b = await opt_body(request)
+        return await call(svc(request).step_white_job, template_id, b.get("provider") or None, bool(b.get("fresh")))
+
+    @route("POST", "/templates/{template_id}/steps/split")
+    async def step_split(request, template_id):
+        b = await opt_body(request)
+        return await call(svc(request).step_split_job, template_id, b.get("provider") or None,
+                          bool(b.get("publish", True)), bool(b.get("fresh")))
+
+    @route("GET", "/templates/{template_id}/steps/white/check")
+    async def step_white_check(request, template_id):
+        if request.query_params.get("view"):
+            result = await call(svc(request).white_view, template_id)
+            return result if isinstance(result, Response) else Response(result, media_type="image/png")
+        return await call(svc(request).white_check, template_id)
+
+    @route("GET", "/templates/{template_id}/steps/split/check")
+    async def step_split_check(request, template_id):
+        return await call(svc(request).split_check, template_id, int(request.query_params.get("k", 12)))
+
+    @route("GET", "/templates/{template_id}/print-grid/{piece}/check")
+    async def grid_check(request, template_id, piece):
+        if request.query_params.get("view"):
+            result = await call(svc(request).grid_view, template_id, piece)
+            return result if isinstance(result, Response) else Response(result[0], media_type="image/png")
+        return await call(svc(request).grid_check, template_id, piece)
+
+    @route("POST", "/templates/{template_id}/print-grid/{piece}/auto")
+    async def grid_auto(request, template_id, piece):
+        b = await opt_body(request)
+        return await call(svc(request).grid_auto, template_id, piece, b.get("cols"), b.get("rows"),
+                          None if b.get("snap") is None else bool(b["snap"]))
+
+    @route("POST", "/templates/{template_id}/print-grid/{piece}/edit")
+    async def grid_edit(request, template_id, piece):
+        b = await body(request)
+        return await call(svc(request).grid_edit, template_id, piece, b.get("ops"))
+
+    @route("POST", "/templates/{template_id}/print-grid/{piece}/undo")
+    async def grid_undo(request, template_id, piece):
+        return await call(svc(request).grid_undo, template_id, piece)
+
+    @route("GET", "/templates/{template_id}/print-review")
+    async def print_review(request, template_id):
+        q = request.query_params
+        box = [float(v) for v in q["box"].split(",")] if q.get("box") else None
+        result = await call(svc(request).print_review, template_id, q.get("piece") or None, box,
+                            q.get("design") or None, q.get("defects", "1") != "0")
+        if isinstance(result, Response):
+            return result
+        if q.get("info"):
+            return result[1]
+        return Response(result[0], media_type="image/png")
+
+    @route("GET", "/templates/{template_id}/scores/{step}")
+    async def step_score(request, template_id, step):
+        return await call(svc(request).step_score, template_id, step)
+
+    @route("GET", "/templates/{template_id}/grid-reference")
+    async def grid_reference_input(request, template_id):
+        return await call(svc(request).grid_reference_input, template_id)
+
+    @route("POST", "/templates/{template_id}/grid-reference")
+    async def grid_reference(request, template_id):
+        b = await opt_body(request)
+        return await call(svc(request).grid_reference_job, template_id, b.get("provider"), b.get("notes"),
+                          b.get("mode") or "dress", bool(b.get("fresh")))
+
+    @route("GET", "/templates/{template_id}/grid-reference/diff")
+    async def grid_reference_diff(request, template_id):
+        png, info = await call(svc(request).grid_reference_diff, template_id)
+        if request.query_params.get("info"):
+            return info
+        return Response(png, media_type="image/png")
+
+    @route("GET", "/templates/{template_id}/print-grid/{piece}/reference")
+    async def grid_reference_view(request, template_id, piece):
+        q = request.query_params
+        box = [float(v) for v in q["box"].split(",")] if q.get("box") else None
+        result = await call(svc(request).grid_reference_view, template_id, piece, box,
+                            float(q["scale"]) if q.get("scale") else None)
+        if not isinstance(result, tuple):
+            return result
+        data, info = result
+        return png(data) if q.get("view") else info
+
+    @route("POST", "/templates/{template_id}/print-grid/{piece}/labels")
+    async def grid_labels(request, template_id, piece):
+        b = await body(request)
+        return await call(svc(request).grid_labels, template_id, piece, b.get("labels"), b.get("dense", True),
+                          b.get("local", True), b.get("mode"))
 
     # --- render -------------------------------------------------------------------------------------------------------------
     @route("GET", "/templates/{template_id}/preview")
@@ -424,23 +649,25 @@ PIXELS = Path(__file__).parent / "static" / "pixels.html"
 
 def editor_route(app, path: str) -> None:
     """The pages (no data in them: their API calls carry the token typed into them): the simple one at
-    `<base>/app` (photo in, mockup / print files out, the list of runs) and the detailed editor at `path`."""
+    `<base>/app` (photo in, mockup / print files out, the list of runs) and the detailed editor at `path`. Sent with
+    no-cache: the browser asks again each load (304 when unchanged), so an edited page or script shows at once."""
+    fresh = {"Cache-Control": "no-cache"}
     @app.get(path, include_in_schema=False)
     async def editor():
-        return FileResponse(EDITOR, media_type="text/html")
+        return FileResponse(EDITOR, media_type="text/html", headers=fresh)
 
     @app.get(path.rsplit("/", 1)[0] + "/app", include_in_schema=False)
     async def simple():
-        return FileResponse(SIMPLE, media_type="text/html")
+        return FileResponse(SIMPLE, media_type="text/html", headers=fresh)
 
     @app.get(path.rsplit("/", 1)[0] + "/pixels", include_in_schema=False)
     async def pixels():
-        return FileResponse(PIXELS, media_type="text/html")
+        return FileResponse(PIXELS, media_type="text/html", headers=fresh)
 
     @app.get(path.rsplit("/", 1)[0] + "/static/warp.js", include_in_schema=False)
     async def warp_js():  # the warp grid of the app's design step
-        return FileResponse(PIXELS.parent / "warp.js", media_type="text/javascript")
+        return FileResponse(PIXELS.parent / "warp.js", media_type="text/javascript", headers=fresh)
 
     @app.get(path.rsplit("/", 1)[0] + "/static/fitgrid.js", include_in_schema=False)
     async def fitgrid_js():  # step 3's template fit grid
-        return FileResponse(PIXELS.parent / "fitgrid.js", media_type="text/javascript")
+        return FileResponse(PIXELS.parent / "fitgrid.js", media_type="text/javascript", headers=fresh)

@@ -9,5 +9,6 @@
   template is fixed (its `printKind` or guessed); step 3's fit grid is `Layer.printGrid`
   (`GET|PUT /templates/{id}/print-grid/{piece}`).
 - `fullprint/ai`, `fullprint/steps/{normalize,edges}.py`, `fullprint/vision.py` are copies from mockup-generate.
+- Editing a mockup (chat in the app, or a fix the person asks): skill `.claude/skills/fullprint-edit` and its `rules.md` (the person's decisions, pitfalls).
 - MCP tools (`.mcp.json` → http://127.0.0.1:8090/mcp, server must be running): aop_view / aop_issues / labels_* to inspect and fix pieces; template_* / mockup_render / print_files_render.
 - Office process `fullprint-8090` runs the server; restart it after Python changes.
