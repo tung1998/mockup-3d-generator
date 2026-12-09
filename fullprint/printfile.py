@@ -27,8 +27,10 @@ from PIL import Image
 
 from fullprint.psd import Psd
 
-KIND_NAMES = {"tee": "Áo phông (T-shirt 3D)", "sweat": "Áo nỉ (Sweater 3D)", "hoodie": "Hoodie 3D"}
+KIND_NAMES = {"tee": "Áo phông (T-shirt 3D)", "sweat": "Áo nỉ (Sweater 3D)", "hoodie": "Hoodie 3D",
+              "cap": "Mũ lưỡi trai (Mesh Baseball Cap)"}
 PARTS = ("front", "back", "lsleeve", "rsleeve", "hood", "pocket")
+CAP_PIECES = ("crown", "brim", "brimunder")  # a cap's printed pieces: photo piece = template part, same name
 
 
 def _rgba_over(psd: Psd, layers, stride: int) -> np.ndarray:
@@ -150,9 +152,72 @@ def import_psd(psd_path: str | Path, root: str | Path, kind: str | None = None) 
     return spec
 
 
+OUTLINE_KINDS = {  # templates given as a flat PNG (each piece an opaque shape, its seam a green line round it):
+    # the piece names left to right once turned upright (`turn` quarter turns clockwise), and the canvas px per file px
+    "cap": {"turn": 1, "scale": 3, "pieces": ("brimunder", "brim", "crown")},
+}
+
+
+def import_outline_png(png_path: str | Path, root: str | Path, kind: str) -> dict:
+    """A print template drawn as a flat PNG (the cap's "size area.png": the crown's front panel, the brim's top and
+    its underside, each an opaque white shape with a green seam line, logos / "up" / "down" notes inside) ->
+    <root>/print-templates/<kind>/ like import_psd: spec.json (each piece's box, outline and polygon), seams.png,
+    grid.png (empty: the PNG has no numbered grid) and structure.jpg. Turned upright so a design dropped on a piece
+    reads the right way up (the printer's file is the same pieces a quarter turn round)."""
+    cfg = OUTLINE_KINDS[kind]
+    im = Image.open(png_path).convert("RGBA")
+    a = np.rot90(np.asarray(im), -cfg["turn"])
+    k = int(cfg["scale"])
+    a = np.ascontiguousarray(a.repeat(k, 0).repeat(k, 1)) if k > 1 else np.ascontiguousarray(a)
+    H, W = a.shape[:2]
+    shape = (a[..., 3] > 0).astype(np.uint8)
+    n, cc, st, _ = cv2.connectedComponentsWithStats(shape, connectivity=8)
+    big = sorted(range(1, n), key=lambda i: -st[i, cv2.CC_STAT_AREA])[:len(cfg["pieces"])]
+    if len(big) < len(cfg["pieces"]):
+        raise ValueError(f"{Path(png_path).name}: {len(big)} shapes, {len(cfg['pieces'])} pieces expected")
+    big.sort(key=lambda i: st[i, cv2.CC_STAT_LEFT])
+    pieces = {}
+    for name, i in zip(cfg["pieces"], big):
+        m = (cc == i).astype(np.uint8)
+        cnts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        cnt = max(cnts, key=cv2.contourArea)
+        poly = cv2.approxPolyDP(cnt, 1.5 * k, True)[:, 0]  # the curves kept (a coarser one bends at corners)
+        x, y, w, h = (int(v) for v in cv2.boundingRect(cnt))
+        pieces[name] = {"box": [x, y, w, h], "outline": [x, y, w, h], "body": [x, y, w, h], "band": None,
+                        "collar": None, "polygon": [[int(px), int(py)] for px, py in poly]}
+    out = Path(root) / "print-templates" / kind
+    out.mkdir(parents=True, exist_ok=True)
+    # the seams as the PSD templates draw them (green lines, transparent elsewhere), at a quarter of the canvas
+    # the seam drawn as the PSD templates do (a 12 px line on each piece's rim): the PNG's own green line is 1 px,
+    # broken up at a quarter of the canvas, and its green notes inside ("up" / "down") are no seam
+    lm = np.zeros((H, W), np.uint8)
+    for part in pieces.values():
+        cv2.polylines(lm, [np.asarray(part["polygon"], np.int32)], True, 1, 12)
+    line = lm > 0
+    sm = np.zeros((H, W, 4), np.uint8)
+    sm[line] = (40, 170, 60, 255)
+    Image.fromarray(sm[::4, ::4], "RGBA").save(out / "seams.png", optimize=True)
+    Image.new("RGBA", (len(range(0, W, 4)), len(range(0, H, 4)))).save(out / "grid.png", optimize=True)
+    st_ = np.full((H, W, 3), 255, np.uint8)
+    for part in pieces.values():
+        x, y, w, h = part["box"]
+        st_[y:y + h, x:x + w] = 225
+    st_[shape > 0] = 245
+    st_[line] = (40, 170, 60)
+    Image.fromarray(st_[::2, ::2]).save(out / "structure.jpg", quality=90)
+    for old in ("sample.jpg", "sample-small.jpg", NUMBERED):
+        (out / old).unlink(missing_ok=True)
+    spec = {"kind": kind, "name": KIND_NAMES.get(kind, kind), "canvas": [W, H], "source": Path(png_path).name,
+            "turn": cfg["turn"], "pieces": pieces, "files": ["seams.png", "grid.png", "structure.jpg"]}
+    (out / "spec.json").write_text(json.dumps(spec, ensure_ascii=False, indent=1))
+    return spec
+
+
 def guess_kind(pieces: list[str]) -> str:
     """The print template a photo's pieces most likely are: a hood -> hoodie, cuffs / hem ribs -> sweat, else tee."""
     base = {_base(p) for p in pieces}
+    if base & set(CAP_PIECES):
+        return "cap"
     if "hood" in base or "pocket" in base:
         return "hoodie"
     if "cuff" in base or "hem" in base:
@@ -161,7 +226,7 @@ def guess_kind(pieces: list[str]) -> str:
 
 
 def _base(piece: str) -> str | None:
-    if piece in ("F", "B", "L", "R", "collar", "cuff", "hem", "hood", "pocket"):
+    if piece in ("F", "B", "L", "R", "collar", "cuff", "hem", "hood", "pocket") + CAP_PIECES:
         return piece
     if piece.startswith("cuff"):
         return "cuff"
@@ -175,7 +240,7 @@ def _strip(box, frac: float, where: str):
     return [x, y, w, s] if where == "top" else [x, y + h - s, w, s]
 
 
-PART_OF = {"F": "front", "B": "back", "L": "lsleeve", "R": "rsleeve"}
+PART_OF = {"F": "front", "B": "back", "L": "lsleeve", "R": "rsleeve", **{k: k for k in CAP_PIECES}}
 
 
 def piece_files(spec: dict, design: Image.Image, pieces: list[str]) -> list[tuple[str, Image.Image, list[int]]]:
@@ -234,7 +299,7 @@ def crops(spec: dict, pieces: list[str]) -> dict[str, list[int]]:
                 box = _strip(P["hood"]["outline"], 0.15, "bottom")
             if box is None and part:
                 box = _strip(part["outline"], 0.06, "top")
-        elif b in ("hood", "pocket") and P.get(b):
+        elif b in ("hood", "pocket") + CAP_PIECES and P.get(b):
             box = P[b]["outline"]
         if box:
             out[p] = [int(v) for v in box]
@@ -243,14 +308,20 @@ def crops(spec: dict, pieces: list[str]) -> dict[str, list[int]]:
 
 NUMBERED = "numbered.jpg"  # a stand-in design: small numbered squares in each piece's box (step 3's preview)
 NUMBER_CELL = 300          # canvas px per square (the printer's own numbered grid is 500)
-NUMBER_PREFIX = {"front": "F", "back": "B", "lsleeve": "LS", "rsleeve": "RS", "hood": "H", "pocket": "P"}
+NUMBER_PREFIX = {"front": "F", "back": "B", "lsleeve": "LS", "rsleeve": "RS", "hood": "H", "pocket": "P",
+                 "crown": "CR", "brim": "BR", "brimunder": "BU"}
 NUMBER_TINTS = {  # each piece its own colour (two tints, checked), so neighbours never look alike
     "front": ((198, 220, 255), (236, 244, 255)), "back": ((255, 214, 176), (255, 240, 226)),
     "lsleeve": ((190, 236, 196), (232, 249, 234)), "rsleeve": ((226, 204, 250), (244, 236, 254)),
     "hood": ((178, 232, 232), (228, 248, 248)), "pocket": ((252, 236, 160), (254, 248, 222)),
+    "crown": ((198, 220, 255), (236, 244, 255)), "brim": ((255, 214, 176), (255, 240, 226)),
+    "brimunder": ((190, 236, 196), (232, 249, 234)),
     "collar": ((255, 196, 214), (255, 232, 240)), "band": ((210, 210, 210), (240, 240, 240)),
 }
 _FONT = ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", "DejaVuSans-Bold.ttf", "Arial Bold.ttf")
+
+
+NUMBERED_SINCE = 1796714291  # numbered.jpg made before this (overlapping boxes painted over) is made again
 
 
 def numbered_design(d: Path, spec: dict, cell: int = NUMBER_CELL) -> Path:
@@ -259,7 +330,7 @@ def numbered_design(d: Path, spec: dict, cell: int = NUMBER_CELL) -> Path:
     from PIL import ImageDraw, ImageFont
 
     out = d / NUMBERED
-    if out.is_file() and out.stat().st_mtime >= (d / "spec.json").stat().st_mtime:
+    if out.is_file() and out.stat().st_mtime >= max((d / "spec.json").stat().st_mtime, NUMBERED_SINCE):
         return out
     W, H = spec["canvas"]
     sc = 0.5
@@ -274,7 +345,7 @@ def numbered_design(d: Path, spec: dict, cell: int = NUMBER_CELL) -> Path:
         except OSError:
             continue
     font = font or ImageFont.load_default(int(c * 0.26))
-    def squares(box, tints, pre, line):
+    def squares(box, tints, pre, line, dr=dr):
         x, y, w, h = (v * sc for v in box)
         cols, rows = int(np.ceil(w / c)), int(np.ceil(h / c))
         for j in range(rows):
@@ -289,12 +360,35 @@ def numbered_design(d: Path, spec: dict, cell: int = NUMBER_CELL) -> Path:
     def darker(t):
         return tuple(int(v * 0.55) for v in t[0])
 
-    for name, part in spec["pieces"].items():
+    def paint(name, part, dr):
         tints = NUMBER_TINTS.get(name, NUMBER_TINTS["front"])
-        squares(part["box"], tints, NUMBER_PREFIX.get(name, name[:1].upper()), darker(tints))
+        squares(part["box"], tints, NUMBER_PREFIX.get(name, name[:1].upper()), darker(tints), dr)
         for sub, pre in (("collar", "C"), ("band", "BO")):  # the ribs inside the box: their own colour on top
             if part.get(sub):
-                squares(part[sub], NUMBER_TINTS[sub], pre, darker(NUMBER_TINTS[sub]))
+                squares(part[sub], NUMBER_TINTS[sub], pre, darker(NUMBER_TINTS[sub]), dr)
+
+    for name, part in spec["pieces"].items():
+        paint(name, part, dr)
+    # boxes that overlap (the cap's crown box reaches over the brim's right tip): inside its own outline a piece shows
+    # its own squares, not the next piece's (BR8..BR44 were printed as crown squares on the brim's tip)
+    boxes = {n: [v * sc for v in p["box"]] for n, p in spec["pieces"].items()}
+    for name, part in spec["pieces"].items():
+        poly = part.get("polygon")
+        if not poly:
+            continue
+        others = Image.new("L", im.size, 0)
+        od = ImageDraw.Draw(others)
+        for n2, (x, y, w, h) in boxes.items():
+            if n2 != name:
+                od.rectangle([x, y, x + w, y + h], fill=255)
+        mine = Image.new("L", im.size, 0)
+        ImageDraw.Draw(mine).polygon([(px * sc, py * sc) for px, py in poly], fill=255)
+        mask = Image.fromarray(np.minimum(np.asarray(mine), np.asarray(others)))
+        if not mask.getbbox():
+            continue
+        own = Image.new("RGB", im.size, (255, 255, 255))
+        paint(name, part, ImageDraw.Draw(own))
+        im.paste(own, (0, 0), mask)
     seams = d / "seams.png"
     if seams.is_file():  # the seams on top (green dashes, red cut lines)
         s_ = Image.open(seams).convert("RGBA").resize(im.size, Image.BILINEAR)
@@ -487,9 +581,21 @@ def visible_span(piece: str, layer=None, layers=()) -> tuple[float, float]:
         sl = next((x for x in layers if x.piece == side), None)
         if sl is not None and getattr(sl, "visibleSpan", None):
             return span(sl.visibleSpan)
-        return span(VISIBLE.get(side, BAND_VISIBLE.get(b, 1.0)))  # as its sleeve
-    return span(VISIBLE.get(piece, 1.0))
-FIT_PIECES = ("F", "B", "L", "R")
+        return span(_default_vis(side, layers) if side else BAND_VISIBLE.get(b, 1.0))  # as its sleeve
+    return span(_default_vis(piece, layers))
+
+
+def _default_vis(piece: str, layers=()):
+    """A sleeve's default visible half: the front view's (VISIBLE), the back view's when the photo shows the back
+    body B and no front F (sleeve_view sets any other turn)."""
+    if piece not in VISIBLE:
+        return 1.0
+    bases = {_base(x.piece) for x in layers or ()}
+    return sleeve_span(piece, SLEEVE_TURNS["back"]) if "B" in bases and "F" not in bases else VISIBLE[piece]
+FIT_PIECES = ("F", "B", "L", "R", "pocket") + CAP_PIECES
+# the template part whose seam outline a piece is fitted to (a pocket: its own outline - a kangaroo pocket's slanted
+# top corners; laid as a box they printed past the pocket by ~40 px). The ribs and the hood keep their box.
+FIT_PART = {"F": "front", "B": "back", "L": "lsleeve", "R": "rsleeve", "pocket": "pocket", **{k: k for k in CAP_PIECES}}
 
 
 def _robust_fit(prof: np.ndarray, deg: int, inward: int) -> np.ndarray:
@@ -829,6 +935,23 @@ def band_grid(mask: np.ndarray, other: np.ndarray | None, cols: int, rows: int, 
     e = band_edges(mask, other, attach, by_seam)
     if e is None:
         return None
+    g = _band_lattice(e, cols, rows, visible)
+    # the camera sees the cloth's outside: the print never shows mirrored. Edges laid "left to right" with the sewn
+    # edge below the free one (a cuff on an arm raised behind the head, gen0016) turn the lattice over: run the
+    # strip the other way
+    if _lattice_turn(g, cols, rows) * _lattice_turn(grid_st(cols, rows), cols, rows) < 0:
+        g = _band_lattice((e[0][::-1], e[1][::-1]), cols, rows, visible)
+    return g
+
+
+def _lattice_turn(P: np.ndarray, cols: int, rows: int) -> float:
+    """The median signed area of a lattice's triangles (its turn, compared with the template's own)."""
+    t = grid_tris(cols, rows)
+    a, b, c = P[t[:, 0]], P[t[:, 1]], P[t[:, 2]]
+    return float(np.median((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])))
+
+
+def _band_lattice(e, cols: int, rows: int, visible) -> np.ndarray:
     m = 400
     top, bot = _resample(e[0], m), _resample(e[1], m)
     s = np.linspace(0, 1, cols + 1)
@@ -854,7 +977,7 @@ def band_grid(mask: np.ndarray, other: np.ndarray | None, cols: int, rows: int, 
 
 
 def auto_grid(part: dict | None, box, mesh, piece: str, cols: int, rows: int, band=None, vis=None,
-              labels=None) -> np.ndarray:
+              labels=None, bend=None) -> np.ndarray:
     """The machine's fit as a grid: (n, 2) photo px of each template lattice node (the seam outline matched to
     the piece's outline, fit_map; a band - collar, cuff, hem - laid along its strip, `band` = (mask, rest of the
     garment) photo-sized; else its box over the piece's uv)."""
@@ -865,7 +988,7 @@ def auto_grid(part: dict | None, box, mesh, piece: str, cols: int, rows: int, ba
         if g is not None:
             return g
     if piece in HARMONIC and part and part.get("polygon"):
-        g = harmonic_grid(part["polygon"], box, mesh, piece, cols, rows, vis, labels)
+        g = harmonic_grid(part["polygon"], box, mesh, piece, cols, rows, vis, labels, bend)
         if g is not None:
             return g
     uv, tris, photo = mesh.uvs(), mesh.tris(), mesh.verts()
@@ -875,9 +998,35 @@ def auto_grid(part: dict | None, box, mesh, piece: str, cols: int, rows: int, ba
     return piece_to_photo(uv, photo, tris, q)
 
 
-def grid_map(points: np.ndarray, cols: int, rows: int, mesh, grid: int = 48) -> np.ndarray:
+def dart_box(polygon, box) -> dict | None:
+    """A piece's V dart in its box's fractions ({apex, a, b, wh}: wh the box's size in canvas px, so the dart is
+    sewn shut in px, as the render does), or None."""
+    dt = dart_of(polygon) if polygon else None
+    if dt is None:
+        return None
+    x, y, w, h = (float(v) for v in box)
+    return {**{k: (np.asarray(dt[k], np.float64) - (x, y)) / (w, h) for k in ("apex", "a", "b")},
+            "sides": [[((np.asarray(p, np.float64) - (x, y)) / (w, h)).tolist() for p in s] for s in dt["sides"]],
+            "wh": (w, h)}
+
+
+def lattice_open(st: np.ndarray, dart: dict | None, inverse: bool = True) -> np.ndarray:
+    """A grid's lattice fractions -> the template's own box fractions (inverse=False: back). A piece with a sewn
+    dart (the cap's crown) has its lattice laid evenly on the template with the dart shut, so no node sits in the
+    notch - nodes there all fell onto the centre seam and the cells round the apex drew a smear of the seam (a grey
+    wedge in step 3's editor). Without a dart: the same fractions."""
+    st = np.asarray(st, np.float64)
+    if not dart:
+        return st
+    wh = np.asarray(dart.get("wh") or (1.0, 1.0), np.float64)
+    d = {k: np.asarray(dart[k], np.float64) * wh for k in ("apex", "a", "b")}
+    return dart_close(st.reshape(-1, 2) * wh, d, inverse=inverse).reshape(st.shape) / wh
+
+
+def grid_map(points: np.ndarray, cols: int, rows: int, mesh, grid: int = 48, dart: dict | None = None) -> np.ndarray:
     """A fit grid as a design map: (grid, grid, 2) template fractions (of the piece's box) of each point of the
-    piece's uv lattice - uv -> photo (mesh) -> where the dragged grid lays the template there."""
+    piece's uv lattice - uv -> photo (mesh) -> where the dragged grid lays the template there. `dart` (dart_box):
+    the lattice is on the template sewn shut (lattice_open)."""
     uv, tris, photo = mesh.uvs(), mesh.tris(), mesh.verts()
     g = np.linspace(0, 1, grid)
     q = np.stack(np.meshgrid(g, g), -1).reshape(-1, 2)
@@ -885,11 +1034,11 @@ def grid_map(points: np.ndarray, cols: int, rows: int, mesh, grid: int = 48) -> 
     gt = grid_tris(cols, rows)
     k, bary = _locate(np.asarray(points, np.float64), gt, px)
     st = (bary[..., None] * grid_st(cols, rows)[gt[k]]).sum(1)
-    return st.reshape(grid, grid, 2)
+    return lattice_open(st, dart).reshape(grid, grid, 2)
 
 
 # --- the harmonic fit: the piece's mesh laid onto the template's visible outline, folding nowhere -----------------
-HARMONIC = ("L", "R", "F", "B")  # sleeves: a bent arm folded the row-by-row fit at the elbow
+HARMONIC = ("L", "R", "F", "B", "pocket") + CAP_PIECES  # sleeves: a bent arm folded the row-by-row fit at the elbow
 
 
 def _boundary_loop(tris: np.ndarray) -> np.ndarray:
@@ -1059,6 +1208,31 @@ def _photo_parts(loop_xy: np.ndarray, labels: np.ndarray, own: int, arm_labels, 
     return best(near_arm), best(near_cuff & ~near_arm)
 
 
+CUFF_FOREIGN = 254  # a label no piece has: the other sleeve's cuff, as _photo_parts sees it
+
+
+def _own_cuffs(labels: np.ndarray, own: int, other: int, cuff: int) -> np.ndarray:
+    """The panel map with every cuff that is sewn to the other sleeve (it touches that sleeve more, like
+    layers.split_cuffs) relabelled CUFF_FOREIGN: arms folded across the body lay one sleeve's cuff over the other
+    sleeve, and that edge is no cuff seam of this one (gen0014: L's cuff run on R's cuff, L 100 -> 63 when the cuff
+    moved 8 px)."""
+    m = labels == cuff
+    if not m.any() or not (labels == own).any():
+        return labels
+    n, cc = cv2.connectedComponents(m.astype(np.uint8), connectivity=8)
+    out = None
+    k = np.ones((7, 7), np.uint8)
+    for i in range(1, n):
+        part = (cc == i).astype(np.uint8)
+        ring = cv2.dilate(part, k).astype(bool)
+        mine, theirs = int((ring & (labels == own)).sum()), int((ring & (labels == other)).sum())
+        if theirs > mine:
+            if out is None:
+                out = labels.copy()
+            out[part.astype(bool)] = CUFF_FOREIGN
+    return labels if out is None else out
+
+
 ARM_FRAC = 0.25  # how much of the body-side run below the shoulder tip is the armhole seam (the rest: the arm
 # lying against the body)
 
@@ -1174,17 +1348,33 @@ def _segment_targets(loop_xy, T0_loop, parts_t, arm, cuff, vis=None):
         dA = np.hypot(*(T0_loop[ia[-1]] - tA[0])) + np.hypot(*(T0_loop[ia[0]] - tB[0]))
         dB = np.hypot(*(T0_loop[ia[-1]] - tB[0])) + np.hypot(*(T0_loop[ia[0]] - tA[0]))
         a_end_is_A = dA < dB
-    if a_end_is_A:  # a_end ~ A's top: the armhole runs B -> A along the loop
-        arm_t, s1, s2, cuff_t = tarm[::-1], tA, tB[::-1], tcuff
-    else:
-        arm_t, s1, s2, cuff_t = tarm, tB, tA[::-1], tcuff[::-1]
-    out = np.zeros((n, 2))
-    for ids, tgt in ((ia, arm_t), (ic, cuff_t), (g1, s1), (g2, s2)):
-        out[ids] = _along(tgt, _arc(loop_xy[ids]))
+
+    def lay(a_is_A: bool) -> np.ndarray:
+        if a_is_A:  # a_end ~ A's top: the armhole runs B -> A along the loop
+            arm_t, s1, s2, cuff_t = tarm[::-1], tA, tB[::-1], tcuff
+        else:
+            arm_t, s1, s2, cuff_t = tarm, tB, tA[::-1], tcuff[::-1]
+        o = np.zeros((n, 2))
+        for ids, tgt in ((ia, arm_t), (ic, cuff_t), (g1, s1), (g2, s2)):
+            o[ids] = _along(tgt, _arc(loop_xy[ids]))
+        return o
+    out = lay(a_end_is_A)
+    # the camera sees the cloth's outside: the print never shows mirrored, so the loop keeps its turn on the
+    # template. An arm folded across the body (its higher armhole end is not the shoulder tip) can pick the sides
+    # the wrong way round: then the other pairing.
+    if _turn(out) * _turn(loop_xy) < 0:
+        out = lay(not a_end_is_A)
     return out
 
 
+def _turn(p: np.ndarray) -> float:
+    """A closed polyline's signed area (its turn: + / - for the two directions round it)."""
+    return float(np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1]))
+
+
 # --- the body (F / B): the same harmonic fit, its outline cut at landmarks (neck, shoulders, armpits, hem corners) ---
+BODY_MONOTONE = True  # free the stretches of a run that turn back along its chord (see body_harmonic_fit)
+BODY_BACK = 0.004  # ... by more than this (of the piece's size): a pixel step is no turn
 BODY_FREE = 0.06  # a side / shoulder / hem vertex this far (of the piece's size) off its run's chord is covered
 # (a forearm across the body, hair over a shoulder, a hand at the hem): left free
 
@@ -1317,6 +1507,7 @@ def _body_landmarks_photo(xy: np.ndarray, labels, own: int, tl: np.ndarray, lt: 
     if not neck:
         return None
     s0, k = max(neck, key=lambda r: r[1])
+    s_neck, k_neck = s0, k
     ends = [s0, (s0 + k - 1) % n]
     neckL, neckR = sorted(ends, key=lambda i: xy[i, 0])
     # the template neckline: the short way between its ends that dips (the longer of the two is the rest)
@@ -1325,11 +1516,19 @@ def _body_landmarks_photo(xy: np.ndarray, labels, own: int, tl: np.ndarray, lt: 
     t_neck = min(_arclen(tl[a1]), _arclen(tl[a2]))
     scale = _arclen(xy[_span(n, s0, (s0 + k - 1) % n)]) / max(t_neck, 1e-9)
     out = {"neckL": neckL, "neckR": neckR}
-    # armholes: the sleeve-side run whose top is highest; L/R by x against the neck
-    for side, sl in (("L", "R"), ("R", "L")):  # the canvas' left = the image's left = the wearer's right sleeve R
-        rs = runs_of([code(sl)])
+    # armholes: the sleeve-side run whose top is highest. The front piece laid outside up has the wearer's right
+    # sleeve R on the canvas' left; the back piece laid outside up the wearer's left sleeve L (gen0012, a back view:
+    # paired as the front, B's shoulders were pinned ~40 px off)
+    back = NAMES[own - 1] == "B"
+    pairs = (("L", "L"), ("R", "R")) if back else (("L", "R"), ("R", "L"))
+    found = {side: runs_of([code(sl)]) for side, sl in pairs}
+    hidden = [side for side, rs in found.items() if not rs]
+    if len(hidden) == 2 or (hidden and not HIDDEN_ARMHOLE_MIRROR):
+        return None
+    for side, sl in pairs:
+        rs = found[side]
         if not rs:
-            return None
+            continue
         s0, k = min(rs, key=lambda r: xy[_span(n, r[0], (r[0] + r[1] - 1) % n), 1].min())
         ids = _span(n, s0, (s0 + k - 1) % n)
         if xy[ids[-1], 1] < xy[ids[0], 1]:
@@ -1345,9 +1544,30 @@ def _body_landmarks_photo(xy: np.ndarray, labels, own: int, tl: np.ndarray, lt: 
         want = t_arm * scale
         out["armpit" + side] = int(ids[-1] if a[-1] <= ARMHOLE_RUN_MAX * want
                                    else ids[min(len(ids) - 1, int(np.searchsorted(a, want)))])
+    hid_free = np.zeros(n, bool)
+    if hidden:
+        # one armhole hidden all the way (long hair over a shoulder, gen0028): no sleeve touches the body on that
+        # side, so the whole fit fell back to the old row fit (template neckline ~150 px off). Its shoulder tip and
+        # armpit: the boundary points nearest the seen side's mirrored about the neck's middle; the stretch between
+        # its neck end and its armpit is the hair's edge, no seam - left free (placed by the smooth map)
+        side = hidden[0]
+        seen = "R" if side == "L" else "L"
+        cx = (xy[neckL, 0] + xy[neckR, 0]) / 2
+        far = (xy[:, 0] - cx) * (cx - xy[out["shoulder" + seen], 0]) > 0
+        if far.sum() < 3:
+            return None
+        for k in ("shoulder", "armpit"):
+            p = np.array([2 * cx - xy[out[k + seen], 0], xy[out[k + seen], 1]])
+            d = np.where(far, np.hypot(*(xy - p).T), np.inf)
+            out[k + side] = int(np.argmin(d))
+        nend = min((neckL, neckR), key=lambda i: abs(xy[i, 0] - xy[out["shoulder" + side], 0]))
+        sp = min((_span(n, nend, out["armpit" + side]), _span(n, out["armpit" + side], nend)), key=len)
+        hid_free[sp] = True
+        hid_free[[nend]] = False
     hem = runs_of([code("hem")])
     width = float(xy[:, 0].max() - xy[:, 0].min())
     hem = [q for q in hem if _arclen(xy[_span(n, q[0], (q[0] + q[1] - 1) % n)]) > 0.5 * width]  # a pocket over it
+    out["_hem"] = bool(hem)
     if hem:
         s0, k = max(hem, key=lambda r: r[1])
         ends = [s0, (s0 + k - 1) % n]
@@ -1362,17 +1582,34 @@ def _body_landmarks_photo(xy: np.ndarray, labels, own: int, tl: np.ndarray, lt: 
         out["neckL"], out["neckR"] = out["neckR"], out["neckL"]
     # covered by a piece in front (a pocket): those boundary vertices stay free
     front = [code(k) for k in ("pocket",)]
-    out["_covered"] = np.array([sum(d.get(c, 0) for c in front) > 0.3 for d in near])
+    out["_covered"] = np.array([sum(d.get(c, 0) for c in front) > 0.3 for d in near]) | hid_free
     # an arm / hand across the body (sleeve, cuff next to the edge): covered too, below the armholes
     arm = [code(k) for k in ("L", "R", "cuff")]
     out["_armnear"] = np.array([sum(d.get(c, 0) for c in arm) > 0.3 for d in near])
     # the photo's frame cuts the piece (a tee's hem below the picture): that edge is no seam
     out["_framed"] = (xy[:, 0] <= 2) | (xy[:, 1] <= 2) | (xy[:, 0] >= w - 3) | (xy[:, 1] >= h - 3)
     out["_scale"] = scale
+    # the body's width between the armpits against the template's: how long the template's side reads on the photo
+    # where the frame cuts it. A front view's neckline (a 3D curve) reads longer than the template's, so the neck
+    # scale stretched dfe2's rows below the armpits ~25% taller than wide
+    tw = float(np.hypot(*(tl[lt["armpitL"]] - tl[lt["armpitR"]])))
+    pw = float(np.hypot(*(xy[out["armpitL"]] - xy[out["armpitR"]])))
+    out["_wscale"] = pw / tw if tw > 1e-6 else None
+    # the neck run along a hood: the hood lies over the body there, the neckline (where the hood is sewn on) sits
+    # inside it, out of sight - the run is the hood's edge, no seam (the person, 2026-12-08: pinned as the neckline,
+    # the rows under the neck were drawn long up to the hood's edge)
+    nids = _span(n, s_neck, (s_neck + k_neck - 1) % n)
+    hc, cc = code("hood"), code("collar")
+    out["_hoodneck"] = bool(sum(near[i].get(hc, 0) for i in nids) > sum(near[i].get(cc, 0) for i in nids))
     return out
 
 
 ARMHOLE_RUN_MAX = 1.4  # a sleeve run up to this x the neck-scaled armhole length ends at the armpit
+HIDDEN_ARMHOLE_MIRROR = True  # one armhole hidden whole (hair): its landmarks mirrored from the seen side, left free
+FRAMED_BY_WIDTH = True  # a side the frame cuts: its seen share of the template's side by the armpit-to-armpit scale
+FRAMED_PARTIAL = True  # a side the frame cuts lays only its seen share of the template's side (lost in a refactor)
+RUN_SHARE_WHOLE = True  # a run's kept points by where they lie along the whole run (a covered end still counts)
+FRAMED_SEEN_MAX = 0.95  # ...at most this share: the hem is out of the picture
 BODY_WEIGHTS = "mvc"  # the body's harmonic weights: "mvc" (mean-value, from the photo's triangles) | "cot" | "uniform".
 # Uniform weights soaked a front view's short shoulders into a thin squeezed band right under the neckline (the
 # template's deep U pinned to a shallow photo neck); by the photo's geometry the squeeze spreads over the shoulders:
@@ -1380,6 +1617,26 @@ BODY_WEIGHTS = "mvc"  # the body's harmonic weights: "mvc" (mean-value, from the
 BODY_INSIDE = "tutte"  # the body's inside: "tps" (thin-plate through the seam points) | "tutte" (harmonic)
 BODY_ORDER = ("neckL", "shoulderL", "armpitL", "botL", "botR", "armpitR", "shoulderR", "neckR")
 BODY_CHORD = {"shoulderL", "armpitL", "botL", "botR", "armpitR", "shoulderR"}  # runs starting here: covers freed
+
+
+ARM_BESIDE_PX = 6  # px out from a side vertex where a hanging arm's px lie
+
+
+def _arm_beside(P: np.ndarray, cx: float, labels, codes, d: int = ARM_BESIDE_PX) -> np.ndarray:
+    """Per side vertex: an arm piece's px lie just outside it, away from the body's middle `cx` (the arm hangs beside
+    the body) rather than inside / below it (a forearm across the body)."""
+    h, w = labels.shape
+    out = np.zeros(len(P), bool)
+    for i, (x, y) in enumerate(P):
+        s = -1 if x < cx else 1
+        hit = False
+        for dd in range(2, d + 1, 2):
+            xx, yy = int(round(x + s * dd)), int(round(y))
+            if 0 <= xx < w and 0 <= yy < h and labels[yy, xx] in codes:
+                hit = True
+                break
+        out[i] = hit
+    return out
 
 
 def body_harmonic_fit(polygon, box, mesh, piece: str, labels) -> np.ndarray | None:
@@ -1407,7 +1664,13 @@ def body_harmonic_fit(polygon, box, mesh, piece: str, labels) -> np.ndarray | No
     covered = lp.pop("_covered", np.zeros(n, bool))
     framed = lp.pop("_framed", np.zeros(n, bool))
     scale = lp.pop("_scale", None)
+    wscale = lp.pop("_wscale", None)
+    if FRAMED_BY_WIDTH and wscale:
+        scale = wscale
     armnear = lp.pop("_armnear", np.zeros(n, bool))
+    lp.pop("_hem", None)
+    hoodneck = HOOD_NECK_FREE and _base(piece) == "F" and lp.pop("_hoodneck", False)
+    lp.pop("_hoodneck", None)
     covered = covered | framed
     N = m
     if not cyc(BODY_ORDER, lt):
@@ -1422,61 +1685,327 @@ def body_harmonic_fit(polygon, box, mesh, piece: str, labels) -> np.ndarray | No
         lp = {k: n - 1 - v for k, v in lp.items()}
         if not cyc(BODY_ORDER, lp):
             return None  # the photo's landmarks out of order: unsure
-    val = np.zeros((len(photo), 2))
-    fixed = []
-    size = float(np.hypot(*(xy.max(0) - xy.min(0))))
-    for i, k in enumerate(BODY_ORDER):
-        k2 = BODY_ORDER[(i + 1) % 8]
-        pid = _span(n, lp[k], lp[k2])
-        tgt = tl[_span(m, lt[k], lt[k2])]
-        P = xy[pid]
-        if scale and (framed[pid[0]] or framed[pid[-1]]) and len(tgt) > 2:
-            # a side running out of the picture: only its seen length of the template's side, from the armpit
-            f = min(1.0, _arclen(P) / max(_arclen(tgt) * scale, 1e-9))
-            if framed[pid[-1]]:
-                tgt = _along(tgt, np.linspace(0, f, len(tgt)))
-            else:
-                tgt = _along(tgt, np.linspace(1 - f, 1, len(tgt)))
-        keep = np.ones(len(pid), bool)
-        if k in BODY_CHORD and len(pid) > 2:
-            a, b = P[0], P[-1]
-            d = b - a
-            ln = max(float(np.hypot(*d)), 1e-9)
-            dev = np.abs((P[:, 0] - a[0]) * d[1] - (P[:, 1] - a[1]) * d[0]) / ln
-            keep = dev <= BODY_FREE * size
+    hood_ws = (wscale or scale) if hoodneck else None
+    if hoodneck and not hood_ws:
+        hoodneck = False
+    hood_tgt, hood_f = None, {}
+    if hoodneck:
+        # the hood's edge covers the neckline and the shoulders' inner part: each shoulder run shows only its part from
+        # the shoulder tip, as long as the body's scale makes it; the hood's edge is laid on the rest of the template's
+        # top edge (that hidden shoulder part, the neckline, the other's), a hidden margin below it
+        # how much of each shoulder the hood covers: the edge's ends are this much wider (at the body's scale) than
+        # the template's neck points; by the shoulder runs' lengths it read none on a drop-shoulder hoodie (69f8)
+        chord = float(np.hypot(*(xy[lp["neckL"]] - xy[lp["neckR"]]))) / hood_ws
+        t_neck = float(np.hypot(*(tl[lt["neckL"]] - tl[lt["neckR"]])))
+        hid = max(0.0, (chord - t_neck) / 2)
+        for k, (t0, t1) in {"neckL": (lt["neckL"], lt["shoulderL"]),
+                            "shoulderR": (lt["shoulderR"], lt["neckR"])}.items():
+            hood_f[k] = 1.0 - min(HOOD_NECK_MAX, hid / max(_arclen(tl[_span(m, t0, t1)]), 1e-9))
+        shR = tl[_span(m, lt["shoulderR"], lt["neckR"])]
+        shL = tl[_span(m, lt["neckL"], lt["shoulderL"])]
+        a_ = _along(shR, np.linspace(hood_f["shoulderR"], 1, 40))
+        b_ = tl[_span(m, lt["neckR"], lt["neckL"])]
+        c_ = _along(shL, np.linspace(0, 1 - hood_f["neckL"], 40))
+        hood_tgt = np.r_[a_, b_[1:-1], c_]
+        margin = HOOD_NECK_HIDE * float(tl[:, 1].max() - tl[:, 1].min())
+        hood_tgt = hood_tgt.copy()
+        ln_ = np.r_[0, np.cumsum(np.hypot(*np.diff(hood_tgt, axis=0).T))]
+        ramp = np.minimum(1.0, np.minimum(ln_, ln_[-1] - ln_) / max(0.1 * ln_[-1], 1e-9))
+        hood_tgt[:, 1] += margin * ramp
+    def solve(comb):
+        val = np.zeros((len(photo), 2))
+        fixed = []
+        size = float(np.hypot(*(xy.max(0) - xy.min(0))))
+        armcodes = [NAMES.index(c) + 1 for c in ("L", "R", "cuff")]
+        cut = set()  # bottom corners whose side is only partly seen: not pinned as the template's hem corner
+        for i, k in enumerate(BODY_ORDER):
+            k2 = BODY_ORDER[(i + 1) % 8]
+            pid = _span(n, lp[k], lp[k2])
+            tgt = tl[_span(m, lt[k], lt[k2])]
+            P = xy[pid]
+            if FRAMED_PARTIAL and k in ("armpitL", "botR") and scale and len(tgt) > 2:
+                # a side whose lower end is not the hem corner: the photo's frame cuts it (a tee's hem out of the
+                # picture) or, without a hem run, an arm / a pocket hides the corner (gen0023: the left side ends at
+                # the sleeve and the pocket ~60 px above the hem). Only its seen length of the template's side, from
+                # the armpit; pinned whole, the template's side was squeezed into the seen stretch (F a funnel, 0.87)
+                low = pid[-1] if k == "armpitL" else pid[0]
+                hidden = framed[low]
+                if hidden:
+                    f = min(FRAMED_SEEN_MAX, _arclen(P) / max(_arclen(tgt) * scale, 1e-9))
+                    tgt = _along(tgt, np.linspace(0, f, len(tgt)) if k == "armpitL" else np.linspace(1 - f, 1, len(tgt)))
+                    cut.add(int(low))
+            if hoodneck and k == "neckR":
+                tgt = hood_tgt
+            elif hoodneck and k in hood_f and len(tgt) > 2:
+                f_ = hood_f[k]
+                tgt = _along(tgt, np.linspace(1 - f_, 1, len(tgt)) if k == "neckL" else np.linspace(0, f_, len(tgt)))
+            keep = np.ones(len(pid), bool)
+            if k in BODY_CHORD and len(pid) > 2:
+                a, b = P[0], P[-1]
+                d = b - a
+                ln = max(float(np.hypot(*d)), 1e-9)
+                dev = np.abs((P[:, 0] - a[0]) * d[1] - (P[:, 1] - a[1]) * d[0]) / ln
+                keep = dev <= BODY_FREE * size
+                if BODY_MONOTONE:
+                    # a seam runs one way along its chord; where the outline turns back (fingers of a hand on the hip,
+                    # a strand of hair) it is something in front: free until it passes its furthest point again
+                    t = ((P - a) @ d) / ln
+                    keep &= t >= np.maximum.accumulate(t) - BODY_BACK * size
+                keep[[0, -1]] = True
             keep[[0, -1]] = True
-        keep[[0, -1]] = True
-        keep &= ~covered[pid]
-        if k in ("armpitL", "botL", "botR"):  # the sides and the hem: an arm lying over them is no seam
-            inner = np.ones(len(pid), bool)
-            inner[[0, -1]] = False
-            keep &= ~(armnear[pid] & inner)
-        if keep.sum() < 2:
+            keep &= ~covered[pid]
+            if k == "botL" and cut:
+                keep &= ~np.isin(pid, list(cut))
+            if k in ("armpitL", "botL", "botR"):  # the sides and the hem: an arm lying over them is no seam
+                inner = np.ones(len(pid), bool)
+                inner[[0, -1]] = False
+                over = armnear[pid] & inner
+                if k != "botL":
+                    # an arm hanging BESIDE the body (its px just outside the side, away from the body's middle) does
+                    # not cover the side seam - it ends where the arm begins: pinned (left free, a hoodie's flared lower
+                    # sides mapped past the template's box: 9.4k px of F unprinted)
+                    over &= ~_arm_beside(P, xy[:, 0].mean(), labels, armcodes)
+                keep &= ~over
+            if keep.sum() < 2:
+                continue
+            Q = P[keep]
+            # by where each kept point lies along the whole run: a covered end (the pocket over the hem's left
+            # corner, gen0023) is still part of the run. By the kept points' own length the first one seen was laid
+            # on the template's far corner (F twisted into a funnel, coverage 0.87)
+            t = np.r_[0, np.cumsum(np.hypot(*np.diff(Q, axis=0).T))]
+            if RUN_SHARE_WHOLE:
+                # a covered END still takes its share of the run (straight across, as a covered middle does):
+                # by the kept points alone the first one seen next to the other corner was laid on this corner
+                lead = float(np.hypot(*(Q[0] - P[0])))
+                t = (lead + t) / max(lead + t[-1] + float(np.hypot(*(P[-1] - Q[-1]))), 1e-9)
+            else:
+                t = t / max(t[-1], 1e-9)
+            if k in comb:
+                # the shoulder and the armhole as one run, the neck's bottom row level across it (_level_runs)
+                val[loop[pid[keep]]] = comb[k][keep]
+            elif hoodneck and k == "neckR" and HOOD_NECK_MODE == "flat":
+                # as the reference draws it (gen0023: F39..F45 level right under the edge, F29..F31 hidden): on the
+                # template the edge runs level just below the neckline's dip and rises onto the hidden shoulders only
+                # near its ends; laid across by x. On the neckline itself the rows under it bowed up along its U
+                dip = float(tl[_span(m, lt["neckR"], lt["neckL"]), 1].max()) + HOOD_NECK_HIDE * float(
+                    tl[:, 1].max() - tl[:, 1].min())
+                g = hood_tgt.copy()
+                ln_ = np.r_[0, np.cumsum(np.hypot(*np.diff(g, axis=0).T))]
+                ramp = np.clip(np.minimum(ln_, ln_[-1] - ln_) / max(HOOD_FLAT_END * ln_[-1], 1e-9), 0, 1)
+                g[:, 1] = g[:, 1] + (np.maximum(g[:, 1], dip) - g[:, 1]) * ramp
+                val[loop[pid[keep]]] = _across(g, Q)
+            elif hoodneck and k == "neckR":
+                # across, not along: the hood's edge is a shallow curve, the template's top a deep neckline between
+                # flat shoulders - laid by length the neckline took most of the edge's width (as wide as before)
+                val[loop[pid[keep]]] = _across(tgt, Q)
+            else:
+                val[loop[pid[keep]]] = _along(tgt, t)
+            fixed += loop[pid[keep]].tolist()
+        fixed = np.unique(np.asarray(fixed))
+        # covered stretches: left free they collapse onto the next fixed run (a notch's Neumann edge); placed by a
+        # smooth photo -> template map through the fixed ones instead
+        from scipy.interpolate import RBFInterpolator
+        src = fixed[:: max(1, len(fixed) // 300)]
+        f = RBFInterpolator(photo[src], val[src], kernel="thin_plate_spline", smoothing=1.0)
+        if BODY_INSIDE == "tps":
+            # the whole inside by the same smooth map (a front body is near-affine): rows stay straight round a covered
+            # notch (a forearm across), where the Tutte solve bent them; the seam vertices keep their exact points
+            out = f(photo)
+            out[fixed] = val[fixed]
+            return out
+        rest = np.setdiff1d(loop, fixed)
+        if len(rest):
+            val[rest] = f(photo[rest])
+            fixed = np.r_[fixed, rest]
+        if BODY_WEIGHTS == "uniform":
+            return _tutte(tris, val, fixed)
+        return _tutte_w(tris, val, fixed, photo, BODY_WEIGHTS)
+
+    T = solve({})
+    # not under a hood seen from behind: its run along the back is no neckline (gen0018 B: 84 -> 34); a back neck
+    # (gen0020 B, a tee) has the same pull
+    hood = (hoodneck and not HOOD_LEVEL) or (_base(piece) == "B" and (labels == NAMES.index("hood") + 1).any())
+    if BODY_ARMHOLE_LEVEL and T is not None and not hood:
+        comb = _level_runs(T, photo, xy, lp, tl, lt, by_row=ARMHOLE_BY_ROW and _base(piece) == "F")
+        if comb:
+            T = solve(comb)
+    return T
+
+
+def _across(tgt: np.ndarray, Q: np.ndarray) -> np.ndarray:
+    """Points of polyline tgt for the points Q, matched by where each lies across its own end-to-end chord."""
+    def u(P):
+        d = P[-1] - P[0]
+        return np.maximum.accumulate(((P - P[0]) @ d) / max(float(d @ d), 1e-9))
+    ut, uq = u(tgt), np.clip(u(Q), 0, 1)
+    ut = ut + np.arange(len(ut)) * 1e-9  # strictly rising for interp
+    return np.c_[np.interp(uq, ut, tgt[:, 0]), np.interp(uq, ut, tgt[:, 1])]
+
+
+HOOD_NECK_MODE = "across"  # with HOOD_NECK_FREE, the hood's edge on the template: "across" (onto the template's top
+# edge by x: neck 1.07-1.3 wide, rows under it bowed up 0.10-0.14) | "flat" (level below the neckline, rising at its
+# ends, as the reference draws it: neck 0.74-0.97 wide but rows bowed 0.13-0.20, 69f8 flips 0.75-1.5k px)
+HOOD_FLAT_END = 0.15  # "flat": the share of the edge at each end that rises onto the shoulder
+HOOD_NECK_FREE = False  # a body's neck run along a hood is the hood's edge, not the neckline: only its dip pinned
+HOOD_LEVEL = False  # ... and the neck's bottom row levelled (_level_runs) as an open neck's
+HOOD_NECK_MAX = 0.8  # ... covering at most this share of each shoulder
+HOOD_NECK_HIDE = 0.01  # ... the edge at least this share of the piece's height under the template's top edge
+BODY_ARMHOLE_LEVEL = True  # the shoulder + armhole laid so the neck's bottom row runs across the body like the chest's
+ARMHOLE_LEVEL_MIN = 0.1  # ... the template above that row on at least this share of the photo's shoulder + armhole
+
+
+def _level_runs(T, photo, xy, lp, tl, lt, by_row: bool = False) -> dict:
+    """A front view's shoulders turn away from the camera, so on the photo they read short. Pinned by length, the
+    template's deep neckline on the shallow photo neck pulled the rows under the neck up in the middle (F42 tall, up
+    to the collar) - the person: the squeeze belongs ABOVE the neck's bottom (gen0023, dfe2). The template row at the
+    neckline's bottom is laid on the photo like the armpits' row of the first fit T (its shape, moved up through the
+    photo neck's bottom); each side's run neck end -> shoulder tip -> armpit is cut where that row meets it and each
+    part laid on the template's by length. {run start key: template points of its vertices} for both sides' shoulder
+    and armhole runs, {} when the neck has no dip or the row is not found."""
+    from scipy.interpolate import LinearNDInterpolator
+    n, m = len(xy), len(tl)
+    tn = tl[_span(m, lt["neckR"], lt["neckL"])]
+    pn = xy[_span(n, lp["neckR"], lp["neckL"])]
+    if len(tn) < 3 or len(pn) < 3:
+        return {}
+    ta = np.r_[0, np.cumsum(np.hypot(*np.diff(tn, axis=0).T))]
+    i = int(np.argmax(tn[:, 1]))
+    if not 0 < i < len(tn) - 1:
+        return {}  # the bottom at an end: no neckline dip
+    p_nb = _along(pn, np.array([ta[i] / max(ta[-1], 1e-9)]))[0]
+    y_nb = float(tn[i, 1])
+    y_ap = float((tl[lt["armpitL"], 1] + tl[lt["armpitR"], 1]) / 2)
+    if y_ap <= y_nb:
+        return {}
+    # the armpits' row on the photo by the first fit: for each photo x, the first y below the neck's bottom where
+    # the template's y reaches it
+    fy = LinearNDInterpolator(photo, T[:, 1])
+    xs = np.arange(np.floor(photo[:, 0].min()), np.ceil(photo[:, 0].max()) + 1, 4.0)
+    ys = np.arange(p_nb[1], photo[:, 1].max() + 1, 2.0)
+    X, Y = np.meshgrid(xs, ys)
+    V = fy(X, Y)
+    hit = np.isfinite(V) & (V >= y_ap)
+    has = hit.any(0)
+    if has.sum() < 3:
+        return {}
+    row_y = ys[np.argmax(hit, 0)][has]
+    row_x = xs[has]
+    if not row_x.min() <= p_nb[0] <= row_x.max():
+        return {}
+    shift = float(np.interp(p_nb[0], row_x, row_y)) - p_nb[1]
+
+    def below(Q):  # + = below the level row through the neck's bottom
+        return Q[:, 1] - (np.interp(Q[:, 0], row_x, row_y) - shift)
+
+    out = {}
+    for k1, k2, k3 in (("neckL", "shoulderL", "armpitL"), ("armpitR", "shoulderR", "neckR")):
+        cid = _span(n, lp[k1], lp[k3])
+        Pc = xy[cid]
+        tc = np.r_[0, np.cumsum(np.hypot(*np.diff(Pc, axis=0).T))]
+        tc = tc / max(tc[-1], 1e-9)
+        Tc = tl[_span(m, lt[k1], lt[k3])]
+        a = _level_cut(below(Pc), tc, Tc, y_nb)
+        if a is None:
             continue
-        Q = P[keep]
-        t = np.r_[0, np.cumsum(np.hypot(*np.diff(Q, axis=0).T))]
-        t = t / max(t[-1], 1e-9)
-        val[loop[pid[keep]]] = _along(tgt, t)
-        fixed += loop[pid[keep]].tolist()
-    fixed = np.unique(np.asarray(fixed))
-    # covered stretches: left free they collapse onto the next fixed run (a notch's Neumann edge); placed by a
-    # smooth photo -> template map through the fixed ones instead
-    from scipy.interpolate import RBFInterpolator
-    src = fixed[:: max(1, len(fixed) // 300)]
-    f = RBFInterpolator(photo[src], val[src], kernel="thin_plate_spline", smoothing=1.0)
-    if BODY_INSIDE == "tps":
-        # the whole inside by the same smooth map (a front body is near-affine): rows stay straight round a covered
-        # notch (a forearm across), where the Tutte solve bent them; the seam vertices keep their exact points
-        out = f(photo)
-        out[fixed] = val[fixed]
-        return out
-    rest = np.setdiff1d(loop, fixed)
-    if len(rest):
-        val[rest] = f(photo[rest])
-        fixed = np.r_[fixed, rest]
-    if BODY_WEIGHTS == "uniform":
-        return _tutte(tris, val, fixed)
-    return _tutte_w(tris, val, fixed, photo, BODY_WEIGHTS)
+        if by_row:
+            a = _row_shares(a, Pc, below(Pc), Tc, y_nb, y_ap, fy, p_nb[0], row_x, row_y, p_nb[1])
+        cut = int(np.flatnonzero(cid == lp[k2])[0])
+        out[k1] = _along(Tc, a[: cut + 1])
+        out[k2] = _along(Tc, a[cut:])
+    return out
+
+
+ARMHOLE_ROW_MIX = 0.3  # "even" mixed with this share of the first fit's middle
+ARMHOLE_ROW_STEP = 2.0  # _row_shares: steps along the run kept within [1/k, k] of the steps by length (0: off)
+SHOULDER_BY_ROW = 0.0  # _row_shares: the part above the neck's bottom row this much by row too (0: by length)
+SHOULDER_ALTS = (0.15, 0.3, 0.5)  # grid_auto tries a front's machine fit with these too and keeps the best lattice:
+# one share for every sample traded a gull wing (dfe27) against rows bowed up under the neck (b9b8)
+ARMHOLE_BY_ROW = True  # a FRONT's armhole below the neck's bottom row laid by rows (_row_shares), not by length (2026-12-09:
+# machine fronts passing 15 -> 19 of 26; gen0019 F 98 -> 87, a 1.6k px squeezed spot at the armhole's top. Backs keep
+# the length: gen0020 B folded 6 cells, gen0030 / gen0033 B swung to a sag)
+
+
+def _row_shares(a, P, h, tgt, y_nb, y_ap, fy, x_c, row_x, row_y, y_nb_px=None):
+    """The run's points below the level row onto the template run by ROW, not by length: each photo point takes the
+    template y of the row through it, every row shaped like the armpits' row of the first fit, shifted down the
+    body's middle. By length, the armhole's rounded top took the rows just under the
+    neck down at the sides, a W round the collar with the neck's dip (neck_sag: stripes hugging the collar on
+    dfe27 / gen0029, 2026-12-09). `a`: the template arc shares by _level_cut, kept where a row is not found."""
+    def rowf(x):
+        return np.interp(x, row_x, row_y)
+    yc = P[:, 1] - (rowf(P[:, 0]) - rowf(x_c))  # the same row's height down the middle
+    # the rows down the middle: evenly spaced from the neck's bottom (template y_nb) to the armpits' row (y_ap), with a
+    # share of the first fit's own (read off it alone the rows overshot and bowed up, neck_pull: the first fit's
+    # middle sags under the neck itself; evenly alone they still sagged on dfe27 / gen0029)
+    y0, y1 = y_nb_px, rowf(x_c)
+    yt = y_nb + (y_ap - y_nb) * (yc - y0) / max(y1 - y0, 1e-9)
+    yf = fy(np.full(len(P), x_c), yc)
+    yt = np.where(np.isfinite(yf), (1 - ARMHOLE_ROW_MIX) * yt + ARMHOLE_ROW_MIX * yf, yt)
+    ta = np.r_[0, np.cumsum(np.hypot(*np.diff(tgt, axis=0).T))]
+    ta = ta / max(ta[-1], 1e-9)
+    down = tgt[-1, 1] >= tgt[0, 1]  # the run goes down to the armpit (else up from it)
+    o = np.arange(len(tgt)) if down else np.arange(len(tgt))[::-1]
+    yo = np.maximum.accumulate(tgt[o, 1])
+    lo = np.flatnonzero(yo >= y_nb)
+    if len(lo) < 2:
+        return a
+    yu, su = yo[: lo[0] + 1], ta[o][: lo[0] + 1]  # the part above the neck's bottom: neck end, shoulder, armhole top
+    yo, so = yo[lo[0]:], ta[o][lo[0]:]
+    yo = yo + np.arange(len(yo)) * 1e-9
+    ok = np.isfinite(yt) & (h >= 0) & (yt > y_nb) & (yt < min(y_ap, yo[-1]))
+    if ok.sum() < 3:
+        return a
+    out = a.copy()
+    out[ok] = np.interp(yt[ok], yo, so)
+    if SHOULDER_BY_ROW and len(yu) >= 2:
+        # above the level row too: the rows beside the neck at the height the rows below them set (evenly spaced, the
+        # same step), so a shoulder row's outer end lies level with its inner end instead of crowding at the shoulder's
+        # tip (shoulder_wing: a gull wing round the collar on dfe27 / cfe0, 2026-12-09)
+        yup = y_nb + (y_ap - y_nb) * (yc - y0) / max(y1 - y0, 1e-9)
+        yu = yu + np.arange(len(yu)) * 1e-9
+        up = (h < 0) & np.isfinite(yup) & (yup > yu[0]) & (yup < y_nb)
+        if up.sum() >= 2:
+            out[up] = (1 - SHOULDER_BY_ROW) * out[up] + SHOULDER_BY_ROW * np.interp(yup[up], yu, su)
+    out = np.maximum.accumulate(out) if a[-1] >= a[0] else np.minimum.accumulate(out)
+    if ARMHOLE_ROW_STEP:
+        # each step along the run within [1/k, k] of its step by length: unclamped, rows crowded at the armhole's
+        # top folded the lattice (gen0014 F: 20 folded cells -> 0)
+        k = ARMHOLE_ROW_STEP
+        da, dl = np.diff(out), np.diff(a)
+        lo_, hi_ = np.minimum(dl / k, dl * k), np.maximum(dl / k, dl * k)
+        tot = a[-1] - a[0]
+        for _ in range(30):  # clipped, then rescaled to keep both ends: again until both hold
+            da = np.clip(da, lo_, hi_)
+            if abs(da.sum()) <= 1e-12 or abs(da.sum() - tot) <= 1e-9 * max(abs(tot), 1.0):
+                break
+            free = (da > lo_ + 1e-15) & (da < hi_ - 1e-15)
+            short = tot - da.sum()
+            if free.any() and abs(da[free].sum()) > 1e-15:
+                da[free] = da[free] * (1 + short / da[free].sum())
+            else:
+                da = da * tot / da.sum()
+        da = np.clip(da, lo_, hi_)
+        out = a[0] + np.r_[0, np.cumsum(da)]
+    return np.clip(out, 0, 1)
+
+
+def _level_cut(h, t, tgt, y_nb):
+    """A run's photo points (h: + below the level row, t: arc share) onto the template run tgt: the template's
+    y_nb at the photo's first point below the row, each part by length. Runs from the armpit up read top first."""
+    flip = tgt[0, 1] > tgt[-1, 1]
+    hq = h[::-1] if flip else h
+    tq = (1 - t[::-1]) if flip else t
+    tg = tgt[::-1] if flip else tgt
+    a_t_ = np.flatnonzero(tg[:, 1] >= y_nb)
+    b = np.flatnonzero(hq >= 0)
+    if not len(a_t_) or not len(b) or a_t_[0] in (0, len(tg) - 1):
+        return None
+    ta = np.r_[0, np.cumsum(np.hypot(*np.diff(tg, axis=0).T))]
+    a_t = ta[a_t_[0]] / max(ta[-1], 1e-9)
+    # the shoulder's tip already below that row (sloping shoulders): the least share
+    a_p = float(np.clip(tq[b[0]], ARMHOLE_LEVEL_MIN, 0.9))
+    out = np.where(tq <= a_p, tq * a_t / a_p, a_t + (tq - a_p) * (1 - a_t) / (1 - a_p))
+    return (1 - out[::-1]) if flip else out
 
 
 def harmonic_fit(polygon, box, mesh, piece: str, vis=None, snap: float = 0.08, labels=None):
@@ -1489,6 +2018,19 @@ def harmonic_fit(polygon, box, mesh, piece: str, vis=None, snap: float = 0.08, l
     uv, tris, photo = mesh.uvs(), mesh.tris(), mesh.verts()
     if _base(piece) in ("F", "B"):
         return body_harmonic_fit(polygon, box, mesh, piece, labels) if labels is not None else None
+    if _base(piece) in OUTLINE_PIECES:
+        if labels is not None and _base(piece) in RULED_PIECES and RULED:
+            from fullprint.layers import NAMES
+            T = ruled_fit(polygon, box, mesh, labels, NAMES.index(_base(piece)) + 1, NAMES.index("crown") + 1)
+            if T is not None:
+                return T
+        own = None
+        if labels is not None and _base(piece) in CAP_PIECES:  # fingers over a cap's brim: their edge left free
+            from fullprint.layers import NAMES
+            own = NAMES.index(_base(piece)) + 1 if _base(piece) in NAMES else None
+        return outline_harmonic_fit(polygon, box, mesh, dart=_base(piece) in DART_PIECES,
+                                    dome=_base(piece) in DOME_PIECES, square=_base(piece) in SQUARE_PIECES,
+                                    labels=labels, own=own)
     vis = VISIBLE.get(piece, 1.0) if vis is None else vis
     m = fit_map(polygon, box, uv, tris, piece, grid=96, vis=vis)
     outline = visible_outline(polygon, box, vis)
@@ -1507,7 +2049,8 @@ def harmonic_fit(polygon, box, mesh, piece: str, vis=None, snap: float = 0.08, l
         own = NAMES.index(piece) + 1
         arm_l = [NAMES.index(k) + 1 for k in ("F", "B", "collar", "hood")]
         cuff_l = [NAMES.index("cuff") + 1]
-        arm, cuff = _photo_parts(photo[loop], labels, own, arm_l, cuff_l)
+        other = NAMES.index("R" if piece == "L" else "L") + 1
+        arm, cuff = _photo_parts(photo[loop], _own_cuffs(labels, own, other, cuff_l[0]), own, arm_l, cuff_l)
         if arm:
             arm = _trim_armhole(photo[loop], arm, 1.0)  # up to a sharp turn (a forearm across the body)
             if not cuff:  # a sleeve with no rib (a tee): its opening between the two sharp corners far from the armhole
@@ -1533,6 +2076,732 @@ def harmonic_fit(polygon, box, mesh, piece: str, vis=None, snap: float = 0.08, l
     val = T0.copy()
     val[loop[fixed]] = target[fixed]
     return _tutte(tris, val, loop[fixed])
+
+
+OUTLINE_PIECES = ("pocket",) + CAP_PIECES  # a cap's crown / brim: their whole outline in sight too  # sewn on top, its whole outline in sight: every edge vertex onto the template's outline
+
+
+def _corner_idx(pts: np.ndarray) -> list[int]:
+    """Indices of the loop's top-left, top-right, bottom-right, bottom-left points (in its own box's fractions)."""
+    lo, hi = pts.min(0), pts.max(0)
+    q = (pts - lo) / np.maximum(hi - lo, 1e-6)
+    x, y = q[:, 0], q[:, 1]
+    return [int(np.argmin(x + y)), int(np.argmin(-x + y)), int(np.argmin(-x - y)), int(np.argmin(x - y))]
+
+
+DART_PIECES = ("crown",)  # a V notch from the top sewn shut (the trucker cap's front)
+# not the brim: its U notch is the inner edge sewn onto the crown, not a dart - closed like one the brim's middle tore
+# (cap01..04 brim 79-86, a stretched strip down its centre). Its box corners stay its corners: the long outer sides
+# are the rim turning back at the cap's sides, which a front view shows short (laying the notch's ends on the photo's
+# tips instead was tried: 2-73)
+DOME_PIECES = ("crown",)  # a cap's front: a dome, not a flat panel
+DOME_DEPTH = 0.9  # the dome's depth over its half width (a half sphere: 1)
+DOME_EDGE = 1.15  # the ellipsoid's half axes over the piece's half width / its height: the sides not quite edge-on
+
+
+def dome_xyz(photo: np.ndarray, depth: float = DOME_DEPTH) -> np.ndarray:
+    """The piece's photo points lifted onto half an ellipsoid standing on the piece's bottom edge (the brim seam),
+    centred across it: z falls to ~0 at the sides and the top, where the cloth turns away from the camera. A harmonic
+    map with this surface's weights squeezes the cells toward the sides and the top - the dome a flat solve (uniform
+    Tutte in photo px) never showed (the person, cap crown: "không tạo được hiệu ứng mặt cầu")."""
+    P = np.asarray(photo, np.float64)
+    lo, hi = P.min(0), P.max(0)
+    a = max((hi[0] - lo[0]) / 2 * DOME_EDGE, 1e-6)
+    b = max((hi[1] - lo[1]) * DOME_EDGE, 1e-6)
+    u = (P[:, 0] - (lo[0] + hi[0]) / 2) / a
+    v = (hi[1] - P[:, 1]) / b
+    z = depth * a * np.sqrt(np.clip(1 - u * u - v * v, 0, None))
+    return np.c_[P, z]
+
+
+BRIM_CYL = 1.25  # (1.02: the sides squeezed, 82-93; 1.1: 84-97; 1.25: 93-100 on cap01..04) a brim's half width over its visible half width: the rim bent round the head, a cylinder seen front on
+
+
+def brim_xyz(photo: np.ndarray, edge: float | None = None) -> np.ndarray:
+    """The brim's photo points lifted onto an upright cylinder across it (the brim bends round the forehead): z falls
+    toward the sides, where the rim turns away, so lengths there count for more - the template's sides are
+    foreshortened in the photo instead of the squares spread evenly along the visible rim (rows waved)."""
+    edge = BRIM_CYL if edge is None else edge
+    P = np.asarray(photo, np.float64)
+    lo, hi = P.min(0), P.max(0)
+    a = max((hi[0] - lo[0]) / 2 * edge, 1e-6)
+    u = (P[:, 0] - (lo[0] + hi[0]) / 2) / a
+    z = a * np.sqrt(np.clip(1 - u * u, 0, None))
+    return np.c_[P, z]
+
+
+DART_DEPTH = 0.2  # a notch in a cap piece's outline deeper than this share of its height: a dart, sewn shut
+
+
+def dart_of(polygon) -> dict | None:
+    """The deepest notch of an outline (a trucker cap's front: a V cut down from the top centre, sewn shut into the
+    centre seam): {apex, a, b (the two tips), ia, ib (their vertex indices, the notch's vertices between them going
+    forward)}, or None when no notch is deeper than DART_DEPTH x the outline's height or it does not open upward."""
+    P = np.asarray(polygon, np.float64)
+    if len(P) < 6:
+        return None
+    hull = np.sort(cv2.convexHull(P.astype(np.float32), returnPoints=False).ravel())
+    h = max(float(np.ptp(P[:, 1])), 1e-9)
+    best = None
+    for a, b in zip(hull, np.r_[hull[1:], hull[:1]]):
+        if (b - a) % len(P) < 2:
+            continue
+        k = _far_from_chord(P, int(a), int(b))
+        d = P[b] - P[a]
+        dist = abs((P[k, 0] - P[a, 0]) * d[1] - (P[k, 1] - P[a, 1]) * d[0]) / max(float(np.hypot(*d)), 1e-9)
+        if dist > DART_DEPTH * h and (best is None or dist > best[0]):
+            best = (dist, k, int(a), int(b))
+    if best is None:
+        return None
+    _, k, a, b = best
+    if P[k, 1] <= max(P[a, 1], P[b, 1]):  # the apex must lie below both tips (y down): a notch from the top
+        return None
+    n = len(P)
+    idx = [(a + i) % n for i in range((b - a) % n + 1)]
+    # its two sides: the steep runs of the notch (a flat bit at a tip is the top edge, sewn to the button, and stays)
+    steep = [j for j in range(len(idx) - 1)
+             if abs(P[idx[j + 1], 1] - P[idx[j], 1]) > 0.5 * abs(P[idx[j + 1], 0] - P[idx[j], 0])]
+    if not steep:
+        return None
+    ia, ib = idx[steep[0]], idx[steep[-1] + 1]
+    sides = [[P[idx[j]].tolist(), P[idx[j + 1]].tolist()] for j in steep]
+    return {"apex": P[k], "a": P[ia], "b": P[ib], "ia": ia, "ib": ib, "sides": sides, "ha": a, "hb": b}
+
+
+def _dart_angles(dart: dict) -> tuple[np.ndarray, float, float]:
+    """(apex, the notch's start angle s, its angle g): the notch is the ccw wedge [s, s + g] round the apex."""
+    A = np.asarray(dart["apex"], np.float64)
+    aa = float(np.arctan2(*(dart["a"] - A)[::-1]))
+    ab = float(np.arctan2(*(dart["b"] - A)[::-1]))
+    am = float(np.arctan2(*((dart["a"] + dart["b"]) / 2 - A)[::-1]))
+    tau = 2 * np.pi
+    g1 = (ab - aa) % tau
+    if (am - aa) % tau < g1:
+        return A, aa, g1
+    return A, ab, (aa - ab) % tau
+
+
+DART_SPAN = 1.7  # each side's fabric gathered across this many times the dart's opening (crown: ~ the half width)
+
+
+def _dart_frame(dart: dict):
+    """(apex, up (unit, apex -> the tips' middle), across (unit, +: toward tip a), tan_a, tan_b, span): each side's
+    slope (|across| per unit up) and the width its gathering spreads over."""
+    A = np.asarray(dart["apex"], np.float64)
+    a, b = np.asarray(dart["a"], np.float64), np.asarray(dart["b"], np.float64)
+    up = (a + b) / 2 - A
+    up /= max(float(np.hypot(*up)), 1e-9)
+    n = np.array([-up[1], up[0]])
+    if (a - A) @ n < 0:
+        n = -n
+    ta = ((a - A) @ n) / max((a - A) @ up, 1e-9)
+    tb = (-(b - A) @ n) / max((b - A) @ up, 1e-9)
+    return A, up, n, max(ta, 0.0), max(tb, 0.0), DART_SPAN * float(np.hypot(*(a - b)))
+
+
+def dart_close(pts, dart: dict, inverse: bool = False) -> np.ndarray:
+    """Sew the dart shut (inverse: open it again), as sewing does: above the apex each side's fabric slides across
+    toward the centre line by the notch's half width at its height, the slide fading out linearly over `span`; at
+    and below the apex nothing moves. A row stays a row (the person: stripes bent into an arch over the whole front
+    when the angles round the apex were stretched instead - a row 800 px below the apex bowed 150 px). A point
+    inside the notch goes onto the centre line."""
+    A, up, n, ta, tb, L = _dart_frame(dart)
+    v = np.asarray(pts, np.float64) - A
+    h = v @ up
+    t = v @ n
+    hp = np.maximum(h, 0.0)
+    wa, wb = hp * ta, hp * tb  # the notch's half widths at this height (side a: t > 0)
+    if inverse:
+        nt = np.where(t >= 0, wa + t * (L - wa) / L, -(wb + (-t) * (L - wb) / L))
+    else:
+        pa = np.maximum(t - wa, 0.0) * L / np.maximum(L - wa, 1e-6)
+        pb = np.maximum(-t - wb, 0.0) * L / np.maximum(L - wb, 1e-6)
+        nt = np.where(t >= 0, pa, -pb)
+    return A + np.outer(h, up) + np.outer(nt, n)
+
+
+DART_TIP = 60  # canvas px below the apex the cut line's stroke may reach
+DART_NEAR = 24  # canvas px: the least a notch point goes in beside its side near the apex
+DART_ALLOWANCE = 45  # canvas px (~4 mm at 300 dpi) of each dart side sewn into the seam, never seen
+
+
+def dart_snap(pts, dart: dict, allowance: float = DART_ALLOWANCE) -> np.ndarray:
+    """Points (canvas px) of a print map that fall in a sewn-shut dart's notch put just inside the fabric beside its
+    nearer side (`allowance` px in: the cut edge and its guide line are in the seam), so the photo's centre seam shows
+    the two sides meeting - not the notch's print (a strip between them) nor the cut line (the person: "chỗ đường nối
+    còn lỗi")."""
+    # the cut line is a stroke: its tip runs on past the outline's apex into the fabric below (cap: ~45 px), so the
+    # wedge hidden is taken from a point that far below the apex
+    A0 = np.asarray(dart["apex"], np.float64)
+    up = (np.asarray(dart["a"], np.float64) + np.asarray(dart["b"], np.float64)) / 2 - A0
+    up /= max(float(np.hypot(*up)), 1e-9)
+    dart = {**dart, "apex": A0 - DART_TIP * up}
+    A, s, g = _dart_angles(dart)
+    tau = 2 * np.pi
+    v = np.asarray(pts, np.float64) - A
+    r = np.hypot(v[:, 0], v[:, 1])
+    phi = np.arctan2(v[:, 1], v[:, 0])
+    w = (phi - s) % tau  # 0..g: in the notch (from its start side to its end side)
+    # the allowance as an angle: full at the tips, tapering to nothing at the apex (as the dart's seam does)
+    rt = max(float(np.hypot(*(np.asarray(dart["a"], np.float64) - A))), 1.0)
+    # near the apex at least DART_NEAR px in, so the cut line (drawn ~10 px thick) never shows where the sides meet
+    da = np.clip(np.maximum(allowance / rt, DART_NEAR / np.maximum(r, 1.0)), 0, 1.2)
+    # each side's band of 2 da of fabric plus its half of the notch is laid, evenly, on the band's outer half: the
+    # cut line and the notch never show, and the print near the seam is squeezed a little rather than repeated
+    # (snapping the band onto one line streaked the seam)
+    ws = np.where(w > np.pi + g / 2, w - tau, w)  # signed angle from the start side (- out in the fabric)
+    a_in = (ws > -2 * da) & (ws < g / 2)
+    b_in = (ws >= g / 2) & (ws < g + 2 * da)
+    if not (a_in.any() or b_in.any()):
+        return np.asarray(pts, np.float64)
+    new = phi.copy()
+    t = (ws + 2 * da) / (g / 2 + 2 * da)  # 0 at the band's outer edge .. 1 at the notch's middle
+    new = np.where(a_in, s - 2 * da + t * da, new)
+    t2 = (g + 2 * da - ws) / (g / 2 + 2 * da)
+    new = np.where(b_in, s + g + 2 * da - t2 * da, new)
+    sel = a_in | b_in
+    out = np.asarray(pts, np.float64).copy()
+    out[sel] = (A + np.c_[r * np.cos(new), r * np.sin(new)])[sel]
+    return out
+
+
+# outlines far from convex (a cap's brim: a crescent round the U it is sewn on by): both the photo's piece and the
+# template's are laid on one square first, then matched through it - a Tutte map straight onto a U folds and ripples
+# (cap brims: the stripes waved, swirled at the tips)
+SQUARE_PIECES = ("brim", "brimunder")
+
+
+def _square_side(k: np.ndarray, f: np.ndarray) -> np.ndarray:
+    """A point on the unit square's border: side k (0 top, 1 right, 2 bottom, 3 left, going round) at fraction f."""
+    return np.select([k[:, None] == 0, k[:, None] == 1, k[:, None] == 2],
+                     [np.c_[f, 0 * f], np.c_[1 + 0 * f, f], np.c_[1 - f, 1 + 0 * f]], np.c_[0 * f, 1 - f])
+
+
+def _loop_square(cum: np.ndarray, ks: list[int]) -> np.ndarray:
+    """Each point of a loop (cumulative length `cum`, corners at indices `ks` + [n]) on the unit square's border."""
+    n = len(ks) - 1
+    out = np.zeros((ks[-1], 2))
+    for side in range(4):
+        a, b = ks[side], ks[side + 1]
+        seg = cum[a:b + 1]
+        f = (seg[:-1] - seg[0]) / max(seg[-1] - seg[0], 1e-6)
+        out[a:b] = _square_side(np.full(b - a, side), f)
+    return out
+
+
+def _template_mesh(T: np.ndarray, step: float):
+    """A triangle mesh of the template outline `T` (its points first, in order, then a grid inside)."""
+    from scipy.spatial import Delaunay
+    lo, hi = T.min(0), T.max(0)
+    gx, gy = np.meshgrid(np.arange(lo[0] + step / 2, hi[0], step), np.arange(lo[1] + step / 2, hi[1], step))
+    G = np.c_[gx.ravel(), gy.ravel()]
+    cnt = T.astype(np.float32).reshape(-1, 1, 2)
+    inside = np.array([cv2.pointPolygonTest(cnt, (float(x), float(y)), True) > step * 0.35 for x, y in G], bool)
+    V = np.r_[T, G[inside]]
+    tri = Delaunay(V).simplices
+    c = V[tri].mean(1)
+    keep = np.array([cv2.pointPolygonTest(cnt, (float(x), float(y)), False) >= 0 for x, y in c], bool)
+    return V, tri[keep]
+
+
+def _through_square(S: np.ndarray, tris: np.ndarray, Q: np.ndarray, X: np.ndarray, res: int = 4096) -> np.ndarray:
+    """Points `Q` on the unit square mapped through a triangle mesh laid on it (`S` its vertices there, `X` the
+    values carried: template px): the triangle holding each point found on a raster of triangle ids, then checked by
+    its barycentric weights (a narrow tip's triangles are thinner than a raster cell: cap02q34's brim tip folded)."""
+    from scipy.spatial import cKDTree
+    ids = np.full((res + 1, res + 1), -1, np.int32)
+    for t, tr in enumerate(tris):
+        cv2.fillConvexPoly(ids, np.round(S[tr] * res).astype(np.int32), t)
+    q = np.clip(np.round(Q * res).astype(int), 0, res)
+    t = ids[q[:, 1], q[:, 0]]
+
+    def bary(t, Q):
+        a, b, c = S[tris[t, 0]], S[tris[t, 1]], S[tris[t, 2]]
+        v0, v1, v2 = b - a, c - a, Q - a
+        den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
+        den = np.where(np.abs(den) < 1e-15, 1e-15, den)
+        w1 = (v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / den
+        w2 = (v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den
+        return np.c_[1 - w1 - w2, w1, w2]
+
+    t = np.where(t < 0, 0, t)
+    W = bary(t, Q)
+    bad = np.flatnonzero(W.min(1) < -1e-3)
+    if len(bad):  # the right triangle among the nearest ones (else the least outside of them)
+        cen = S[tris].mean(1)
+        _, near = cKDTree(cen).query(Q[bad], k=min(24, len(tris)))
+        for j, i in enumerate(bad):
+            cand = np.atleast_1d(near[j])
+            w = bary(cand, np.repeat(Q[i:i + 1], len(cand), 0))
+            k = int(np.argmax(w.min(1)))
+            t[i], W[i] = cand[k], np.clip(w[k], 0, None) / max(np.clip(w[k], 0, None).sum(), 1e-12)
+    return (W[:, :, None] * X[tris[t]]).sum(1)
+
+
+def _untangle(T: np.ndarray, tris: np.ndarray, photo: np.ndarray, fixed, rounds: int = 40) -> np.ndarray:
+    """A fit's few triangles turned over (a coarse mesh by a narrow tip: the map sampled at its corners folds there)
+    smoothed out: their inside corners moved to their neighbours' mean until none is turned (or `rounds` pass)."""
+    T = T.copy()
+    fx = np.zeros(len(T), bool)
+    fx[np.asarray(fixed)] = True
+    pu, pv = photo[tris[:, 1]] - photo[tris[:, 0]], photo[tris[:, 2]] - photo[tris[:, 0]]
+    sp = np.sign(pu[:, 0] * pv[:, 1] - pu[:, 1] * pv[:, 0])
+    e = np.unique(np.sort(np.r_[tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]], 1), axis=0)
+    nb = [[] for _ in range(len(T))]
+    for a, b in e:
+        nb[a].append(b)
+        nb[b].append(a)
+    from scipy.sparse import lil_matrix
+    from scipy.sparse.linalg import spsolve
+    for k in range(rounds):
+        tu, tv = T[tris[:, 1]] - T[tris[:, 0]], T[tris[:, 2]] - T[tris[:, 0]]
+        bad = (tu[:, 0] * tv[:, 1] - tu[:, 1] * tv[:, 0]) * sp <= 0
+        if not bad.any():
+            break
+        vs = np.unique(tris[bad])
+        # a few rings round them, solved as one uniform Tutte patch with the rest held: a map squeezed hard against
+        # the outline (a square fit's far side) puts the first row past the boundary chords, and neighbour means
+        # one at a time crept there too slowly (the synthetic brim kept 8 folds after 40 rounds)
+        reg = set(vs.tolist())
+        for _ in range(2 + k // 2):
+            reg |= {n for v in list(reg) for n in nb[v]}
+        free = np.array(sorted(v for v in reg if not fx[v]))
+        if not len(free):
+            break
+        pos = {int(v): i for i, v in enumerate(free)}
+        A = lil_matrix((len(free), len(free)))
+        rhs = np.zeros((len(free), 2))
+        for i, v in enumerate(free):
+            A[i, i] = len(nb[v])
+            for n in nb[v]:
+                if n in pos:
+                    A[i, pos[n]] -= 1
+                else:
+                    rhs[i] += T[n]
+        A = A.tocsr()
+        T[free] = np.c_[spsolve(A, rhs[:, 0]), spsolve(A, rhs[:, 1])]
+    return T
+
+
+def _simple_loop(loop: np.ndarray) -> np.ndarray:
+    """A boundary loop that passes a vertex twice (a little flap joined to the mesh at one corner: cap02q34's brim
+    tip) with the shorter way between the two visits cut out - the flap's vertices are then inside ones, placed by
+    the solve, not pinned onto the template's outline (pinned, the flap folded over the brim's edge)."""
+    loop = list(map(int, loop))
+    while True:
+        seen, cut = {}, None
+        for i, v in enumerate(loop):
+            if v in seen:
+                a = seen[v]
+                cut = (a, i) if i - a <= len(loop) - (i - a) else None
+                if cut is None:  # the way round the end is the shorter one: keep the stretch between the visits
+                    loop = loop[a:i]
+                    break
+                break
+            seen[v] = i
+        else:
+            return np.asarray(loop)
+        if cut is not None:
+            loop = loop[:cut[0]] + loop[cut[1]:]
+
+
+OCC_DEPTH = 0.03  # an outline stretch off the garment this deep (share of the piece's size) inside its hull: covered
+OCC_MIN_PX = 8
+OCC_SMOOTH = 0.04  # the smoothing along the outline: this share of its length (sigma)
+
+
+def occluded_loop(xy: np.ndarray, labels: np.ndarray | None, own: int, r: int = 4) -> np.ndarray:
+    """bool per point of a piece's outline loop (photo px): the edge there is something in front (fingers holding
+    the brim), not the piece's own edge - off the garment (label 0, not another piece: a sewn edge) and dented into
+    the piece's convex hull deeper than OCC_DEPTH of its size (the person: "chỗ ngón tay che đi mũ, lại kéo vào cho
+    khớp là sai rồi": the template's rim was pinned round the thumb). The dent's shoulders go with it, while it is
+    still a quarter that deep."""
+    n = len(xy)
+    if labels is None or n < 8:
+        return np.zeros(n, bool)
+    h, w = labels.shape[:2]
+    off = np.zeros(n, bool)
+    for i, (x, y) in enumerate(np.round(xy).astype(int)):
+        win = labels[max(0, y - r):min(h, y + r + 1), max(0, x - r):min(w, x + r + 1)]
+        other = win[(win != own) & (win > 0)]
+        off[i] = (win == 0).any() and len(other) < 0.1 * win.size
+    # the dent against the outline smoothed along its length (a brim's rim seen in perspective bends in gently: its
+    # hull flagged the whole front edge of cap01..03; a finger is a sharp dent)
+    seg = np.linalg.norm(np.roll(xy, -1, 0) - xy, axis=1)
+    sig = max(OCC_SMOOTH * float(seg.sum()) / max(float(np.median(seg)), 1e-6), 2.0)
+    k = np.arange(-int(3 * sig), int(3 * sig) + 1)
+    wgt = np.exp(-k * k / (2 * sig * sig))
+    wgt /= wgt.sum()
+    S = np.stack([np.convolve(np.r_[xy[-len(k):, d], xy[:, d], xy[:len(k), d]], wgt, "same")[len(k):-len(k)]
+                  for d in (0, 1)], 1)
+    poly = xy.astype(np.float32).reshape(-1, 1, 2)
+    depth = np.array([-cv2.pointPolygonTest(poly, (float(x), float(y)), True) for x, y in S])  # S outside: a dent
+    thr = max(OCC_MIN_PX, OCC_DEPTH * float(max(np.ptp(xy[:, 0]), np.ptp(xy[:, 1]))))
+    occ = off & (depth > thr)
+    if not occ.any():
+        return occ
+    # out to its mouth: on along the outline while still off the garment and inside the piece's hull (a thumb across
+    # the brim's tip: its top edge runs out wide to the brim's side, shallow against the smoothed outline - pinned,
+    # the template's rim still ran round the thumb, cap03woman)
+    hull = cv2.convexHull(xy.astype(np.float32))
+    hd = np.array([cv2.pointPolygonTest(hull, (float(x), float(y)), True) for x, y in xy])
+    grow = off & ((depth > thr * 0.25) | (hd > OCC_MIN_PX))
+    for _ in range(n):
+        nxt = occ | (grow & (np.roll(occ, 1) | np.roll(occ, -1)))
+        if (nxt == occ).all():
+            break
+        occ = nxt
+    return occ
+
+
+def occluded_area(mesh, labels: np.ndarray, own: int, shape) -> np.ndarray | None:
+    """(H, W) bool: where something in front cuts into a piece's outline (fingers over a brim): each covered stretch
+    of the outline (occluded_loop) closed by its chord and filled - the template's rim runs under it, out of sight,
+    not to be measured against the fingers' edge."""
+    lp = _simple_loop(_boundary_loop(mesh.tris()))
+    xy = mesh.verts()[lp]
+    occ = occluded_loop(xy, labels, own)
+    if not occ.any():
+        return None
+    out = np.zeros(shape[:2], np.uint8)
+    n = len(occ)
+    start = int(np.flatnonzero(~occ)[0]) if (~occ).any() else 0
+    run = []
+    for i in range(n + 1):
+        k = (start + i) % n
+        if occ[k]:
+            run.append(xy[k])
+        elif run:
+            # the dent and, off the garment, as far round it as it is long (the rim runs on out under the fingers)
+            R = np.round(np.array(run)).astype(np.int32)
+            one = np.zeros_like(out)
+            cv2.fillPoly(one, [R], 1)
+            cv2.polylines(one, [R], False, 1, 3)
+            rad = int(max(20, OCC_REACH * max(np.ptp(R[:, 0]), np.ptp(R[:, 1]))))
+            one = cv2.dilate(one, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1)))
+            out |= one & (labels[:out.shape[0], :out.shape[1]] == 0).astype(np.uint8)
+            cv2.fillPoly(out, [R], 1)
+            run = []
+    return out.astype(bool)
+
+
+OCC_REACH = 2.0  # how far round a covered stretch (x its size) the rim may run on under the fingers
+OCC_RINGS = 3  # mesh rings round the covered outline whose template points are carried on from the cloth seen
+
+
+def _carry_on(T: np.ndarray, tris: np.ndarray, photo: np.ndarray, occ_v: np.ndarray, rings: int = OCC_RINGS):
+    """The fit by an outline stretch under fingers carried on smoothly from the rest (a thin-plate map photo ->
+    template through the vertices away from it): left free there, the solve only averaged its neighbours and the
+    cells by the thumb were squeezed into a pucker (cap03woman BR29 / BR38)."""
+    from scipy.interpolate import RBFInterpolator
+    if not len(occ_v):
+        return T
+    e = np.r_[tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]
+    near = np.zeros(len(T), bool)
+    near[occ_v] = True
+    for _ in range(rings):
+        hit = near[e[:, 0]] | near[e[:, 1]]
+        near[e[hit].ravel()] = True
+    good = np.flatnonzero(~near)
+    if len(good) < 12:
+        return T
+    sub = good[:: max(1, len(good) // 400)]
+    sc = max(float(np.ptp(photo[:, 0])), float(np.ptp(photo[:, 1])), 1.0)
+    f = RBFInterpolator(photo[sub] / sc, T[sub], kernel="thin_plate_spline", smoothing=1e-3)
+    T = T.copy()
+    T[near] = f(photo[near] / sc)
+    return T
+
+
+def _dart_shut(polygon, box):
+    """(polygon, box, dart) with the outline's V dart sewn shut (dart None and the outline as it is when it has
+    none)."""
+    dt = dart_of(polygon)
+    if dt is None:
+        return polygon, box, None
+    P = np.asarray(polygon, np.float64)
+    n = len(P)
+    notch = {(dt["ia"] + i) % n for i in range(1, (dt["ib"] - dt["ia"]) % n)}
+    keep = [i for i in range(n) if i not in notch]
+    # densified first: closing bends a straight edge round the apex (the hem: 38 px off when only its ends turned)
+    dense = []
+    for j, i in enumerate(keep):
+        q = P[keep[(j + 1) % len(keep)]]
+        m = max(1, int(np.hypot(*(q - P[i])) // 8))
+        dense.append(P[i] + np.linspace(0, 1, m, endpoint=False)[:, None] * (q - P[i]))
+    P = dart_close(np.vstack(dense), dt)
+    lo, hi = P.min(0), P.max(0)
+    return P, (lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]), dt
+
+
+def outline_harmonic_fit(polygon, box, mesh, dart: bool = False, dome: bool = False,
+                         square: bool = False, labels: np.ndarray | None = None,
+                         own: int | None = None) -> np.ndarray | None:
+    """A piece whose whole outline shows (a pocket on the body): each mesh vertex's template point (canvas px). The
+    boundary loop and the template's outline are split at their four box corners (top-left, top-right, bottom-right,
+    bottom-left) and each side laid onto the other by arc length; the inside is a Tutte map (folds nowhere on a
+    convex outline). None when the outline is unusable."""
+    tris, photo = mesh.tris(), mesh.verts()
+    loop = _simple_loop(_boundary_loop(tris))
+    # a cap's front with a V dart: its sides are sewn together into the centre seam, so the photo's outline (a dome)
+    # meets the template's outline with the notch closed (cap01front / cap02q34: the V laid on the dome's top, 13-21 px
+    # off, 3-4% of the print squeezed). Fitted on the closed outline, then opened again
+    polygon, box, dt = _dart_shut(polygon, box) if dart else (polygon, box, None)
+    tl = _template_loop(polygon, box)
+    if len(loop) < 8 or tl is None or len(tl) < 8:
+        return None
+    xy = photo[loop]
+    area = lambda p: float(np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1]))  # noqa: E731
+    if np.sign(area(xy)) != np.sign(area(tl)):
+        tl = tl[::-1]
+    cp, ct = _corner_idx(xy), _corner_idx(tl)
+    # both loops start at their top-left corner
+    xy_o, tl_o = np.roll(np.arange(len(xy)), -cp[0]), np.roll(np.arange(len(tl)), -ct[0])
+    rp = {int(v): i for i, v in enumerate(xy_o)}
+    rt = {int(v): i for i, v in enumerate(tl_o)}
+    kp, kt = [rp[c] for c in cp] + [len(xy)], [rt[c] for c in ct] + [len(tl)]
+    if kp != sorted(kp) or kt != sorted(kt):  # corners out of order round the loop: not a four-sided outline
+        return None
+    T = tl[tl_o]
+    Tc = np.r_[T, T[:1]]
+    tcum = np.r_[0, np.cumsum(np.hypot(*np.diff(Tc, axis=0).T))]
+    X3 = brim_xyz(photo) if square and BRIM_CYL else photo  # lengths on the brim's curve (square: the brims)
+    lp = loop[xy_o]
+    # the outline under fingers in front: not pinned onto the template's rim (its length still counts: taken as the
+    # chord across the dent, the whole map shifted and the lattice's far rows collapsed, cap03woman c14-16 r0-1)
+    occ = occluded_loop(photo[lp], labels, own) if own is not None else np.zeros(len(lp), bool)
+    seen = lp[~occ]
+    pcum = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.r_[X3[lp], X3[lp][:1]], axis=0), axis=1))]
+    target = np.zeros((len(xy), 2))
+    tp = np.zeros(len(xy))  # each outline vertex's arc position on the template's outline
+    for s in range(4):
+        a, b = kp[s], kp[s + 1]
+        fa, fb = tcum[kt[s]], tcum[kt[s + 1]]
+        seg = pcum[a:b + 1]
+        f = (seg[:-1] - seg[0]) / max(seg[-1] - seg[0], 1e-6)
+        tp[a:b] = fa + f * (fb - fa)
+    on_t = lambda q: np.c_[np.interp(q, tcum, Tc[:, 0]), np.interp(q, tcum, Tc[:, 1])]  # noqa: E731
+    target = on_t(tp)
+    if square:  # both sides onto one square, matched through it (corners to corners, each side by length)
+        sq_p = np.zeros((len(photo), 2))
+        sq_p[lp] = _loop_square(pcum, kp)
+        # every outline point held on the square (freed, the whole square map shifted); the stretch under fingers
+        # is carried on from the cloth seen afterwards (_carry_on)
+        Sp = _tutte_w(tris, sq_p, lp, X3, "cot")
+        # the raster outline's stair steps smoothed (each a little reflex corner a boundary triangle folds over),
+        # the four corners kept
+        Ts = T.copy()
+        corner = np.zeros(len(T), bool)
+        corner[[k % len(T) for k in kt[:4]]] = True
+        for _ in range(3):
+            avg = (np.roll(Ts, 1, 0) + Ts * 2 + np.roll(Ts, -1, 0)) / 4
+            Ts = np.where(corner[:, None], Ts, avg)
+        tcs = np.r_[0, np.cumsum(np.hypot(*np.diff(np.r_[Ts, Ts[:1]], axis=0).T))]
+        step = max(float(np.ptp(T[:, 0])), float(np.ptp(T[:, 1]))) / 120
+        V, ttri = _template_mesh(Ts, step)
+        sq_t = np.zeros((len(V), 2))
+        sq_t[:len(T)] = _loop_square(tcs, kt)
+        St = _tutte_w(ttri, sq_t, np.arange(len(T)), V, "cot")
+        out = _through_square(St, ttri, Sp, V)
+        # the outline by arc length, side by side (looked up through the square, a far side's points came back out of
+        # order: two boundary corners swapped turn their triangle over whatever the inside does)
+        out[seen] = target[~occ]
+        if occ.any():
+            out = _carry_on(out, tris, photo, lp[occ])
+            out[seen] = target[~occ]
+        out = _untangle(out, tris, photo, seen)
+        # a fold left on the outline itself (cap02q34's thin brim tip: three outline corners nearly in line, the
+        # template's side bending the other way): those outline points slid along the template's outline to even
+        # spacing, the four corners held, the inside untangled again
+        at = np.full(len(photo), -1)
+        at[lp] = np.arange(len(lp))
+        hold = np.zeros(len(lp), bool)
+        hold[kp[:4]] = True
+        pu, pv = photo[tris[:, 1]] - photo[tris[:, 0]], photo[tris[:, 2]] - photo[tris[:, 0]]
+        sp = np.sign(pu[:, 0] * pv[:, 1] - pu[:, 1] * pv[:, 0])
+        for _ in range(12):
+            tu, tv = out[tris[:, 1]] - out[tris[:, 0]], out[tris[:, 2]] - out[tris[:, 0]]
+            bad = (tu[:, 0] * tv[:, 1] - tu[:, 1] * tv[:, 0]) * sp <= 0
+            ks = at[np.unique(tris[bad])]
+            ks = ks[ks >= 0]
+            if not len(ks):
+                break
+            win = np.unique((ks[:, None] + np.arange(-3, 4)[None]) % len(lp))
+            win = win[~hold[win]]
+            ext = np.r_[tp, tcum[-1]]  # the loop's end meets its start (the top-left corner, held) at the full length
+            prev, nxt = ext[win - 1], ext[win + 1]
+            tp[win] = (prev + nxt) / 2 * 0.75 + tp[win] * 0.25
+            out[seen] = on_t(tp)[~occ]
+            out = _untangle(out, tris, photo, seen)
+        return dart_close(out, dt, inverse=True) if dt is not None else out
+    val = np.zeros((len(photo), 2))
+    val[lp] = target
+    T = _tutte_w(tris, val, seen, dome_xyz(photo), "cot") if dome else _tutte(tris, val, seen)
+    if occ.any():
+        T = _carry_on(T, tris, photo, lp[occ])
+        T[seen] = target[~occ]
+    return dart_close(T, dt, inverse=True) if dt is not None else T
+
+
+RULED = True
+RULED_PIECES = ("brim",)  # laid as a ruled strip between its two edges (the seam onto the crown, the rim)
+RULED_N = 400  # samples along each edge
+RULED_GAP = 0.06  # gaps in the seam run shorter than this share of the outline are closed
+RULED_SMOOTH = 0.012  # the photo's edges smoothed along their length by this share of it (raster steps, the raster
+# outline's 1-2 px stairs bent every row; the person: "cảm giác mọi thứ không hề mượt")
+
+
+def _arc_resample(pts: np.ndarray, lens: np.ndarray | None, n: int) -> np.ndarray:
+    """n points evenly along a polyline by arc length (lens: its segment lengths, e.g. 3D, else its own)."""
+    pts = np.asarray(pts, np.float64)
+    if lens is None:
+        lens = np.hypot(*np.diff(pts, axis=0).T)
+    cum = np.r_[0, np.cumsum(lens)]
+    q = np.linspace(0, cum[-1], n)
+    return np.c_[np.interp(q, cum, pts[:, 0]), np.interp(q, cum, pts[:, 1])]
+
+
+def _smooth_open(c: np.ndarray, sig: float) -> np.ndarray:
+    """An open curve smoothed along its samples, its two ends held (reflected padding)."""
+    if sig < 0.5:
+        return c
+    k = np.arange(-int(3 * sig), int(3 * sig) + 1)
+    w = np.exp(-k * k / (2 * sig * sig))
+    w /= w.sum()
+    m = len(k) // 2
+    out = []
+    for d in (0, 1):
+        x = c[:, d]
+        # odd reflection about the ends: the end point stays, the curve's direction there too
+        pad = np.r_[2 * x[0] - x[m:0:-1], x, 2 * x[-1] - x[-2:-m - 2:-1]]
+        out.append(np.convolve(pad, w, "valid"))
+    return np.stack(out, 1)
+
+
+def _longest_run(flag: np.ndarray) -> tuple[int, int] | None:
+    """(start, end exclusive) of the longest circular run of True, indices may pass the end (mod n)."""
+    n = len(flag)
+    if not flag.any():
+        return None
+    if flag.all():
+        return 0, n
+    s0 = int(np.flatnonzero(~flag)[0])
+    best, cur = None, None
+    for j in range(1, n + 1):
+        i = (s0 + j) % n
+        if flag[i]:
+            cur = (s0 + j, s0 + j + 1) if cur is None else (cur[0], s0 + j + 1)
+            if best is None or cur[1] - cur[0] > best[1] - best[0]:
+                best = cur
+        else:
+            cur = None
+    return best
+
+
+def _ruled_solve(pts: np.ndarray, Pi, Po, Ti, To) -> np.ndarray:
+    """Photo points -> template points through two ruled strips sampled alike: photo edges Pi, Po and template
+    edges Ti, To (N samples each, start to end alike); a point's (s, t) on the photo's strip, then the template's."""
+    from scipy.interpolate import griddata
+    N, M = len(Pi), 64
+    t = np.linspace(0, 1, M)[None, :, None]
+    Q = (1 - t) * Pi[:, None] + t * Po[:, None]
+    ss, tt = np.meshgrid(np.linspace(0, 1, N), np.linspace(0, 1, M), indexing="ij")
+    st = griddata(Q.reshape(-1, 2), np.c_[ss.ravel(), tt.ravel()], pts, method="linear")
+    bad = ~np.isfinite(st).all(1)
+    if bad.any():
+        st[bad] = griddata(Q.reshape(-1, 2), np.c_[ss.ravel(), tt.ravel()], pts[bad], method="nearest")
+    s_, t_ = np.clip(st[:, 0], 0, 1), np.clip(st[:, 1], 0, 1)
+    si = s_ * (N - 1)
+    ti_ = lambda C: np.c_[np.interp(si, np.arange(N), C[:, 0]), np.interp(si, np.arange(N), C[:, 1])]  # noqa: E731
+    return (1 - t_)[:, None] * ti_(Ti) + t_[:, None] * ti_(To)
+
+
+def _seam_run(xy: np.ndarray, labels: np.ndarray, seam: int) -> tuple[int, int] | None:
+    """The outline's longest run along label `seam` (short gaps closed), (start, end exclusive) mod len(xy)."""
+    h, w = labels.shape[:2]
+    r = 4
+    near = np.zeros(len(xy), bool)
+    for i, (x, y) in enumerate(np.round(xy).astype(int)):
+        win = labels[max(0, y - r):min(h, y + r + 1), max(0, x - r):min(w, x + r + 1)]
+        near[i] = (win == seam).any()
+    # short gaps closed (the seam's px a little off the raster outline, a stitch's shadow): the longest run alone
+    # took a third of the seam and laid the brim's middle on the template's side
+    gap = max(3, int(RULED_GAP * len(xy)))
+    if near.any() and not near.all():
+        on = np.flatnonzero(near)
+        d = (np.roll(on, -1) - on) % len(xy)
+        for i0, dd in zip(on, d):
+            if 1 < dd <= gap:
+                near[(i0 + np.arange(1, dd)) % len(xy)] = True
+    run = _longest_run(near)
+    if run is None or run[1] - run[0] < 8 or run[1] - run[0] > len(xy) - 8:
+        return None
+    return run
+
+
+def ruled_fit(polygon, box, mesh, labels: np.ndarray, own: int, seam: int) -> np.ndarray | None:
+    """A cap's brim (a U strip: its inner edge sewn onto the crown, its outer edge the rim) as a ruled strip: each
+    edge laid onto the template's by arc length (the photo's on the brim's cylinder, brim_xyz: the sides turn away),
+    the point at t across the strip between the two edges' points at s (the same in the template). Smooth by
+    construction: rows follow the two edges, columns are straight rulings - the Tutte maps through a square bent
+    every row where the square's corners sat on the rim (the person: "cảm giác mọi thứ không hề mượt"). The rim
+    under fingers is bridged (occluded_loop), not followed. None when the edges cannot be found."""
+    from scipy.interpolate import griddata
+    tris, photo = mesh.tris(), mesh.verts()
+    loop = _simple_loop(_boundary_loop(tris))
+    tl = _template_loop(polygon, box)
+    if len(loop) < 16 or tl is None or len(tl) < 16:
+        return None
+    xy = photo[loop]
+    area = lambda p: float(np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1]))  # noqa: E731
+    if np.sign(area(xy)) != np.sign(area(tl)):
+        tl = tl[::-1]
+    run = _seam_run(xy, labels, seam)
+    if run is None:
+        return None
+    n = len(xy)
+    idx = np.arange(run[0], run[1]) % n
+    inner_p = xy[idx]
+    rest = np.arange(run[1], run[0] + n + 1) % n  # from the seam's end round to its start
+    occ = occluded_loop(xy, labels, own)
+    # the template's seam: the U notch between the two short tip edges along the box's top
+    ct = _corner_idx(tl)
+    a, b = ct[0], ct[1]
+    nt = len(tl)
+    top = np.arange(a, a + ((b - a) % nt) + 1) % nt  # top-left to top-right the way round the top (the notch)
+    if len(top) > nt * 0.8:
+        return None
+    ymin, hh = float(tl[:, 1].min()), float(np.ptp(tl[:, 1]))
+    flat = tl[top, 1] - ymin < 0.01 * hh
+    k0 = int(np.argmax(~flat))
+    k1 = len(top) - int(np.argmax(~flat[::-1]))
+    if k1 - k0 < 8:
+        return None
+    inner_t = tl[top[k0 - 1 if k0 else 0:k1 + 1]]
+    outer_t = tl[np.r_[np.arange(b, b + ((a - b) % nt) + 1) % nt]]  # top-right round the outside to top-left
+    # the photo's seam runs start -> end in the loop's direction; the template's notch too (same orientation), but
+    # which of its ends is the seam's start: the one nearer the photo seam's start in box fractions
+    def frac(p, ref):
+        lo, hi = ref.min(0), ref.max(0)
+        return (p - lo) / np.maximum(hi - lo, 1e-6)
+    if np.linalg.norm(frac(inner_p[0], xy) - frac(inner_t[0], tl)) > np.linalg.norm(frac(inner_p[0], xy) - frac(inner_t[-1], tl)):
+        return None  # orientations disagree: leave it to the square fit
+    N = RULED_N
+    # photo edges: the seam start -> end; the rim from the seam's start round to its end (reversed `rest`)
+    out_idx = rest[::-1]
+    keep = ~occ[out_idx]
+    keep[0] = keep[-1] = True
+    oi = out_idx[keep]
+    sig = RULED_SMOOTH * N * 2  # samples
+
+    X3 = brim_xyz(photo)[loop]  # lengths on the brim's cylinder (its sides turn away)
+    seg3 = lambda ids: np.linalg.norm(np.diff(X3[ids], axis=0), axis=1)  # noqa: E731
+    Pi = _smooth_open(_arc_resample(xy[idx], seg3(idx), N), sig)
+    Po = _smooth_open(_arc_resample(xy[oi], seg3(oi), N), sig)
+    Ti = _arc_resample(inner_t, None, N)
+    To = _arc_resample(outer_t[::-1], None, N)  # top-left round the outside to top-right
+    return _ruled_solve(photo, Pi, Po, Ti, To)
+    return T
 
 
 def _tutte(tris: np.ndarray, val: np.ndarray, fixed_idx: np.ndarray) -> np.ndarray:
@@ -1572,7 +2841,7 @@ def _tutte_w(tris: np.ndarray, val: np.ndarray, fixed_idx: np.ndarray, photo: np
     for a, b, c in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
         i, j, k = tris[:, a], tris[:, b], tris[:, c]
         u, v = P[j] - P[i], P[k] - P[i]
-        lu, lv = np.hypot(*u.T) + 1e-9, np.hypot(*v.T) + 1e-9
+        lu, lv = np.linalg.norm(u, axis=1) + 1e-9, np.linalg.norm(v, axis=1) + 1e-9  # 2D or 3D (a dome)
         cosA = np.clip((u * v).sum(1) / (lu * lv), -1, 1)
         A = np.arccos(cosA)  # the angle at i
         if kind == "mvc":
@@ -1601,7 +2870,8 @@ def _tutte_w(tris: np.ndarray, val: np.ndarray, fixed_idx: np.ndarray, photo: np
 BEND_SMOOTH = 40  # the thin-plate through the labels: a little slack (a label read a few px off does not ripple)
 
 
-def bend_fit(T: np.ndarray, mesh, bend, edge_px: float = 30.0, outline=None) -> np.ndarray:
+def bend_fit(T: np.ndarray, mesh, bend, edge_px: float = 30.0, outline=None, keep_trend: bool = False,
+             free=None) -> np.ndarray:
     """The fit T (each mesh vertex's canvas px) bent so each label sits where it was read on the reference: bend =
     [(template point canvas px, photo px)]. The moves (photo px: read place - where the fit puts the label now) are
     carried over the piece by a thin-plate map and fade to none within `edge_px` of the piece's photo edge, so the
@@ -1616,7 +2886,7 @@ def bend_fit(T: np.ndarray, mesh, bend, edge_px: float = 30.0, outline=None) -> 
         return T
     P = (bary[..., None] * photo[tris[k]]).sum(1)
     S, Q, P = S[inside], Q[inside], P[inside]
-    if BEND_TREND == "affine" and len(Q) >= 6:
+    if BEND_TREND == "affine" and len(Q) >= 6 and not keep_trend:
         # the image model does not keep the garment's geometry (b9b8: its body ~80 px shorter): the overall shift /
         # squeeze / tilt between the reference and the photo is left out, only the rows' own bending is taken
         Qh = np.c_[Q, np.ones(len(Q))]
@@ -1636,6 +2906,12 @@ def bend_fit(T: np.ndarray, mesh, bend, edge_px: float = 30.0, outline=None) -> 
         from scipy.spatial import cKDTree
         tol = 0.03 * float(np.ptp(ol, 0).max())
         seam = cKDTree(dense).query(T[loop])[0] < tol
+        if seam.sum() < 3:
+            seam[:] = True
+    if free is not None:
+        # an edge along something lying over the piece (a hoodie front's edge under the hood: the neckline is inside
+        # the hood) is no seam either: the bend moves it as the labels say
+        seam &= ~np.asarray(free, bool)[loop]
         if seam.sum() < 3:
             seam[:] = True
     sl = loop[seam]
@@ -1735,6 +3011,42 @@ def bend_solve(T: np.ndarray, mesh, bend, near_px: float = 25.0) -> np.ndarray:
     return _tutte(tris, val, np.asarray(fixed))
 
 
+def _bend_parts(bend):
+    """bend as kept: [(template px, photo px)] or {points, keep_trend} -> (points, keep_trend)."""
+    if isinstance(bend, dict):
+        return bend.get("points") or [], bool(bend.get("keep_trend"))
+    return bend or [], False
+
+
+BEND_FREE_OVER = ("hood",)  # a body's edge next to these lies under them: free in a bend
+
+
+def _bend_free(mesh, piece: str, labels, r: int = 6):
+    """Per mesh vertex: on the body's edge next to a piece lying over it (BEND_FREE_OVER), within r px."""
+    if labels is None or _base(piece) != "F":
+        return None
+    from fullprint.layers import NAMES
+    lab = np.asarray(labels)
+    over = np.isin(lab, [NAMES.index(k) + 1 for k in BEND_FREE_OVER])
+    if not over.any():
+        return None
+    near = cv2.dilate(over.astype(np.uint8), np.ones((2 * r + 1, 2 * r + 1), np.uint8)).astype(bool)
+    v = np.rint(mesh.verts()).astype(int)
+    h, w = lab.shape
+    return near[np.clip(v[:, 1], 0, h - 1), np.clip(v[:, 0], 0, w - 1)]
+
+
+def _bend(T, mesh, bend, piece, polygon, box, vis, labels):
+    pts, keep = _bend_parts(bend)
+    if not pts:
+        return T
+    if BEND_MODE == "solve":
+        return bend_solve(T, mesh, pts)
+    ol = np.asarray(polygon, np.float64) if piece in ("F", "B") else visible_outline(polygon, box, vis)
+    # with the reference's own placement kept, a front's edge along the hood moves too (the neckline is inside it)
+    return bend_fit(T, mesh, pts, outline=ol, keep_trend=keep, free=_bend_free(mesh, piece, labels) if keep else None)
+
+
 def harmonic_map(polygon, box, mesh, piece: str, grid: int = 128, vis=None, labels=None, bend=None):
     """harmonic_fit as a design map over the piece's uv lattice: (grid, grid, 2) canvas px (as fit_map). `bend`:
     labels read on the reference [(template canvas px, photo px)] (bend_fit)."""
@@ -1742,58 +3054,110 @@ def harmonic_map(polygon, box, mesh, piece: str, grid: int = 128, vis=None, labe
     if T is None:
         return None
     if bend:
-        ol = np.asarray(polygon, np.float64) if piece in ("F", "B") else visible_outline(polygon, box, vis)
-        T = bend_solve(T, mesh, bend) if BEND_MODE == "solve" else bend_fit(T, mesh, bend, outline=ol)
+        T = _bend(T, mesh, bend, piece, polygon, box, vis, labels)
     uv, tris = mesh.uvs(), mesh.tris()
     lo, hi = uv.min(0), uv.max(0)
     g = np.linspace(0, 1, grid)
     qq = np.stack(np.meshgrid(g, g), -1).reshape(-1, 2) * (hi - lo) + lo
     k, bary = _locate(uv, tris, qq)
-    return (bary[..., None] * T[tris[k]]).sum(1).reshape(grid, grid, 2)
+    lin = (bary[..., None] * T[tris[k]]).sum(1)
+    if _base(piece) in SMOOTH_MAP_PIECES:
+        lin = _smooth_between(T, uv, qq, lin, dart_of(polygon) if _base(piece) in DART_PIECES else None)
+    return lin.reshape(grid, grid, 2)
 
 
-def harmonic_grid(polygon, box, mesh, piece: str, cols: int, rows: int, vis=None, labels=None) -> np.ndarray | None:
-    """The harmonic fit as a step-3 grid: (n, 2) photo px of each template lattice node."""
+SMOOTH_MAP_PIECES = ("crown",)  # the fit between mesh vertices C1-smooth (Clough-Tocher), not
+# linear per triangle: the cap's mesh is coarse (~44 px edges) and every printed line bent at each triangle's edge
+# (the person: "cảm giác mọi thứ không hề mượt")
+
+
+def _smooth_between(T: np.ndarray, uv: np.ndarray, qq: np.ndarray, lin: np.ndarray, dart: dict | None) -> np.ndarray:
+    """The mesh's template points at uv lattice points qq, interpolated C1-smooth through the vertices (the dart
+    sewn shut first: the map jumps across its seam). `lin` (the linear values) where the smooth one has none."""
+    from scipy.interpolate import CloughTocher2DInterpolator
+    V = dart_close(T, dart) if dart is not None else T
+    try:
+        out = CloughTocher2DInterpolator(uv, V)(qq)
+    except Exception:
+        return lin
+    ok = np.isfinite(out).all(1)
+    if dart is not None:
+        out[ok] = dart_close(out[ok], dart, inverse=True)
+    out[~ok] = lin[~ok]
+    return out
+
+
+GRID_FLAT = 0.02  # a fit triangle under this share of the median template / photo area ratio (or flipped) is squashed
+
+
+def squashed_tris(T: np.ndarray, photo: np.ndarray, tris: np.ndarray, flat: float = GRID_FLAT) -> np.ndarray:
+    """Per mesh triangle: the fit (photo -> template T) squashed it flat or flipped it - its template area under
+    `flat` x the median template / photo area ratio, or turned the other way round."""
+    tu, tv = T[tris[:, 1]] - T[tris[:, 0]], T[tris[:, 2]] - T[tris[:, 0]]
+    pu, pv = photo[tris[:, 1]] - photo[tris[:, 0]], photo[tris[:, 2]] - photo[tris[:, 0]]
+    ta = tu[:, 0] * tv[:, 1] - tu[:, 1] * tv[:, 0]
+    pa = pu[:, 0] * pv[:, 1] - pu[:, 1] * pv[:, 0]
+    r = ta / np.where(np.abs(pa) > 1e-9, pa, 1e-9)
+    med = float(np.median(r))
+    return (r * np.sign(med) < flat * abs(med)) | (np.abs(pa) <= 1e-9)
+
+
+def harmonic_grid(polygon, box, mesh, piece: str, cols: int, rows: int, vis=None, labels=None,
+                  bend=None) -> np.ndarray | None:
+    """The harmonic fit as a step-3 grid: (n, 2) photo px of each template lattice node. `bend` as harmonic_map, so
+    step 3's editor shows the same fit the render uses."""
     T = harmonic_fit(polygon, box, mesh, piece, vis, labels=labels)
     if T is None:
         return None
+    if bend:
+        T = _bend(T, mesh, bend, piece, polygon, box, vis, labels)
     bx, by, bw, bh = box
-    st = grid_st(cols, rows) * (bw, bh) + (bx, by)
+    st = lattice_open(grid_st(cols, rows), dart_box(polygon, box) if _base(piece) in DART_PIECES else None)
+    st = st * (bw, bh) + (bx, by)
     tris, photo = mesh.tris(), mesh.verts()
     k, bary = _locate(T, tris, st)
     out = (bary[..., None] * photo[tris[k]]).sum(1)
     outside = bary.min(1) < -1e-6
+    # a node "inside" a triangle the fit squashed flat or flipped (a hem corner pinned onto one template point): its
+    # photo point is that triangle's speck, and every node past the seam there landed on it - the lattice fanned
+    # into one point (gen0011 F: 37 nodes of the right column on one hem corner px). Carried on as off the piece
+    bad = squashed_tris(T, photo, tris)
+    outside |= bad[k]
     if outside.any():
         # a node off the mapped piece (the box's corners past the seam, under a covering arm): the nearest
         # triangle's affine carried on threw such nodes about and the saved lattice folded at the edge (b9b8 F 90 ->
         # 54); a smooth thin-plate map through the mesh carries the fit on instead
+        good = np.setdiff1d(np.arange(len(T)), np.unique(tris[bad]))
         from scipy.interpolate import RBFInterpolator
         loop = _boundary_loop(tris)
         sub = np.unique(np.r_[np.arange(0, len(T), max(1, len(T) // 300)), loop])
+        sub = np.intersect1d(sub, good) if len(np.intersect1d(sub, good)) >= 10 else sub
         f = RBFInterpolator(T[sub], photo[sub], kernel="thin_plate_spline", smoothing=1.0)
         out[outside] = f(st[outside])
     return out
 
 
-def fit_maps(spec: dict, layers, pieces_crops: dict, labels=None, bends=None) -> dict:
-    """{piece: fit_map} for the template's body pieces and sleeves (the ribs, hood, pocket keep their box)."""
+def fit_maps(spec: dict, layers, pieces_crops: dict, labels=None, bends=None, context=None) -> dict:
+    """{piece: fit_map} for the template's body pieces and sleeves (the ribs, hood, pocket keep their box).
+    `context`: all the template's layers when `layers` is only some of them - a sleeve's visible half depends on
+    which body pieces the photo shows (a back view), and fitted from `[layer]` alone it took the front's half."""
     from fullprint.template import TriMesh
 
-    side = {"F": "front", "B": "back", "L": "lsleeve", "R": "rsleeve"}
     out = {}
+    all_layers = layers if context is None else context
     for layer in layers:
         p = layer.piece
         if p not in FIT_PIECES or p not in pieces_crops or not isinstance(layer.mesh, TriMesh):
             continue
-        part = spec["pieces"].get(side[p])
+        part = spec["pieces"].get(FIT_PART[p])
         if not part or not part.get("polygon"):
             continue
         if p in HARMONIC:
-            m = harmonic_map(part["polygon"], pieces_crops[p], layer.mesh, p, vis=visible_span(p, layer, layers),
+            m = harmonic_map(part["polygon"], pieces_crops[p], layer.mesh, p, vis=visible_span(p, layer, all_layers),
                              labels=labels, bend=(bends or {}).get(p))
         else:
             m = fit_map(part["polygon"], pieces_crops[p], layer.mesh.uvs(), layer.mesh.tris(), p,
-                        vis=visible_span(p, layer, layers))
+                        vis=visible_span(p, layer, all_layers))
         if m is not None:
             out[p] = m
     return out
