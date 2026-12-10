@@ -238,3 +238,16 @@ def test_agent_run_with_codex_cli(tmp_path, keep_env):
     stdin = (tmp_path / "stdin.txt").read_text()
     assert ".claude/skills/<skill name>/SKILL.md" in stdin and "Do ONLY step 2 (split)" in stdin
     assert agent.save(tmp_path, {"agent": {"runner": "codex-cli"}})["agent"]["runner"] == "codex-cli"
+
+
+def test_a_run_the_restart_cut_is_not_running_for_ever(tmp_path):
+    """agent.json left "running" by a server restart blocked every new run (gen0043, 2026-12-10)."""
+    import json
+    from fullprint.service import Service
+    svc = Service(tmp_path)
+    d = tmp_path / "templates" / "abc123def456"
+    d.mkdir(parents=True)
+    (d / "template.json").write_text(json.dumps({"id": "abc123def456", "image": "image.png", "layers": []}))
+    (d / "agent.json").write_text(json.dumps({"status": "running", "job": "gone", "steps": []}))
+    st = svc.agent_state("abc123def456")
+    assert st["status"] == "failed" and "restarted" in st["error"]

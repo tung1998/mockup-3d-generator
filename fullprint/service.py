@@ -1181,8 +1181,7 @@ class Service:
         why = agent.runner_ready(s)
         if why:
             raise AopError(why, 409)
-        f = self._dir(template_id) / "agent.json"
-        if f.is_file() and json.loads(f.read_text()).get("status") == "running":
+        if self.agent_state(template_id).get("status") == "running":
             raise AopError("an agent run is already going on this template", 409)
         bad = [x for x in steps or [] if x not in agent.STEPS]
         if bad:
@@ -1190,8 +1189,15 @@ class Service:
         return self.submit("agent", agent.AgentRun(self, template_id, s, steps or agent.STEPS, pieces), own_thread=True)
 
     def agent_state(self, template_id: str) -> dict:
+        """agent.json; a run the server's restart cut (its job gone) is reported failed, not running for ever (it
+        blocked every new run on the template: gen0043, 2026-12-10, after a --reload)."""
         f = self._dir(template_id) / "agent.json"
-        return json.loads(f.read_text()) if f.is_file() else {"status": "none"}
+        if not f.is_file():
+            return {"status": "none"}
+        state = json.loads(f.read_text())
+        if state.get("status") == "running" and state.get("job") not in self._jobs:
+            state.update(status="failed", passed=False, error="interrupted (the server restarted)")
+        return state
 
     def _step_job(self, template_id: str, kind: str, provider: str, run) -> dict:
         """A build step as a job, logged in auto.json like the whole build (the app shows it running)."""
