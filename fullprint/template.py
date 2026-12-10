@@ -193,11 +193,19 @@ class PrintGrid(BaseModel):
     cols: int = Field(ge=1, le=80)
     rows: int = Field(ge=1, le=80)
     points: list[Point]
+    us: list[float] | None = None  # column fractions 0..1 (cols + 1) when lines were inserted / removed; None = even
+    vs: list[float] | None = None  # row fractions (rows + 1)
 
     @model_validator(mode="after")
     def _count(self):
         if len(self.points) != (self.cols + 1) * (self.rows + 1):
             raise ValueError(f"printGrid: {(self.cols + 1) * (self.rows + 1)} points for {self.cols}x{self.rows} cells")
+        for name, f, n in (("us", self.us, self.cols), ("vs", self.vs, self.rows)):
+            if f is None:
+                continue
+            if len(f) != n + 1 or abs(f[0]) > 1e-6 or abs(f[-1] - 1) > 1e-6 \
+                    or any(b - a <= 1e-6 for a, b in zip(f, f[1:])):
+                raise ValueError(f"printGrid.{name}: {n + 1} increasing fractions from 0 to 1")
         return self
 
 

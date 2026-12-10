@@ -87,10 +87,28 @@
   /* list page: the same bar as the editor's top bar, cards on the same panel colour */
   .refwrap > summary { cursor: pointer; padding: 6px 0; color: var(--txt-2); } .refwrap[open] > summary { color: var(--txt); }
   #listPage .topnav { margin-left: auto; display: flex; gap: 18px; } #listPage .topnav a { white-space: nowrap; }
-  #pg > div > p.note:first-child, #pg > p.note:first-child { padding-right: 250px; }  /* room for the step's score pill (top right) */
   #listPage header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-height: 52px; padding: 10px 24px;
     background: var(--bar); border-bottom: 1px solid var(--line); }
-  #listPage h1 { font-size: var(--fs-lg); margin: 0; }
+  #listPage h1 { font-size: 17px; margin: 0; }
+  #listPage .topnav a { padding: 6px 10px; border-radius: var(--r-1); color: var(--txt-2); text-decoration: none; }
+  #listPage .topnav a:hover { background: var(--ctl); color: var(--txt); }
+  /* a description as an (i) next to its title: the text shows on hover / focus */
+  .info { position: relative; display: inline-flex; vertical-align: middle; color: var(--txt-2); cursor: help; margin-left: 6px; font-weight: 400; }
+  .info:hover, .info:focus-visible { color: var(--acc); outline: none; }
+  .info::after { content: attr(data-tip); position: absolute; left: -8px; top: calc(100% + 8px); z-index: 1200; width: max-content; max-width: 340px;
+    padding: 8px 10px; border-radius: var(--r-2); background: #111; border: 1px solid var(--line-2); box-shadow: 0 6px 18px #0008;
+    color: var(--txt); font-size: 12.5px; line-height: 1.45; white-space: pre-line; text-align: left; text-transform: none; letter-spacing: 0;
+    opacity: 0; visibility: hidden; transition: opacity .12s; pointer-events: none; }
+  .info:hover::after, .info:focus-visible::after { opacity: 1; visibility: visible; }
+  .info.tip-r::after { left: auto; right: -8px; } .info.tip-up::after { top: auto; bottom: calc(100% + 8px); }
+  .stephead { display: flex; align-items: center; gap: 2px; min-height: 30px; padding-right: 250px; } .stephead h3 { margin: 0; font-size: 15px; }
+  /* sub pages (designs, rules, setup): the same bar as the list, the back button first, then the page title */
+  .pagebar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-height: 52px; padding: 8px 24px; margin: -16px -24px 0;
+    background: var(--bar); border-bottom: 1px solid var(--line); }
+  .pagebar h2 { margin: 0; font-size: 17px; white-space: nowrap; } .pagebar .sep { width: 1px; height: 22px; background: var(--line-2); }
+  a.back { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 8px; border: 1px solid var(--line-2);
+    border-radius: var(--r-2); color: var(--txt); text-decoration: none; white-space: nowrap; font-size: 13px; background: var(--ctl); }
+  a.back:hover { border-color: var(--acc); background: var(--sel); } a.back:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   #listPage .small { max-width: 520px; }
   #cfgbox { margin-left: auto; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--dim); }
   #token { width: 150px; }
@@ -136,7 +154,7 @@
   #side { grid-column: 1; grid-row: 1; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column;
     overflow: auto; min-height: 0; }
   #side .top { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; background: var(--bar); border-bottom: 1px solid var(--line); }
-  #side .top a { font-size: var(--fs-sm); }
+  #side .top { gap: 8px; } #side .top a.back { align-self: flex-start; }
   #side .top .t { font-weight: 600; font-size: var(--fs-lg); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #menu { padding: 8px; display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--line); }
   #menu button { position: relative; width: 100%; height: 36px; justify-content: space-between; padding: 0 10px 0 14px; border: 0; border-radius: var(--r-2);
@@ -243,19 +261,20 @@
   .w4msg:empty { display: none; }
   .w4status { grid-area: status; display: flex; align-items: center; gap: 12px; padding: 0 10px; background: var(--bar); border-top: 1px solid var(--line); color: var(--dim); font-size: var(--fs-xs); }
   /* the setup page */
-  #rulesPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 1200px; }
-  #rulesPage header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; } #rulesPage header a, #rulesPage h2 { white-space: nowrap; }
-  #rulesPage header .small { flex-basis: 100%; } #rulesPage h2 { margin: 0; font-size: 18px; }
-  .rl table { width: 100%; border-collapse: collapse; } .rl td, .rl th { border-bottom: 1px solid #333; padding: 6px; vertical-align: top; text-align: left; }
+  #rulesPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; } #rulesPage > :not(.pagebar) { max-width: 1152px; }
+
+  .rl table { width: 100%; border-collapse: collapse; table-layout: fixed; } .rl td, .rl th { border-bottom: 1px solid #333; padding: 6px; vertical-align: top; text-align: left; }
   .rl textarea { width: 100%; font: inherit; font-size: 13px; line-height: 1.45; box-sizing: border-box; resize: none; overflow: hidden;
     background: transparent; border: 1px solid transparent; border-radius: var(--r-1); color: var(--txt); padding: 3px 5px; }
   .rl textarea:hover { border-color: var(--line-2); } .rl textarea:focus { background: var(--field); border-color: var(--acc); outline: none; }
   .rl tr.new textarea { background: var(--field); border-color: var(--line-2); }
-  .rl tr.off textarea { opacity: .5; } .rl tr:not(.dirty) [data-act="save"] { display: none; }
-  .rl [data-act="del"] { opacity: .5; } .rl tr:hover [data-act="del"] { opacity: 1; }
+  .rl tr.off textarea { opacity: .5; } .rl textarea[readonly] { cursor: default; } .rl textarea[readonly]:hover { border-color: transparent; }
+  .rl tr.editing textarea { background: var(--field); border-color: var(--line-2); }
+  .rl td.acts { white-space: nowrap; } .rl td.acts button { margin: 0 4px 4px 0; }
+  .rl tr:not(.editing) [data-act="save"], .rl tr:not(.editing) [data-act="cancel"], .rl tr.editing [data-act="edit"] { display: none; }
   .rl .meta { font-size: 11px; opacity: .7; white-space: nowrap; }
-  #setupPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 1100px; }
-  #setupPage header { display: flex; gap: 12px; align-items: center; } #setupPage h2 { margin: 0; font-size: 18px; }
+  #setupPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; }
+
   .su { display: flex; flex-direction: column; gap: 14px; } .su h3 { margin: 0; font-size: var(--fs-lg); }
   .su .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .su input:not([type=checkbox]), .su select { background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-1); height: var(--h-ctl); color: var(--txt); padding: 0 6px; font: inherit; }
@@ -286,8 +305,8 @@
   .dmws .w4msg { font-size: var(--fs-lg); color: #fff; text-shadow: 0 1px 4px #000; }
   .w4status { white-space: nowrap; overflow: hidden; }
   #designsPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; }
-  #designsPage header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  #designsPage h2 { margin: 0; font-size: 18px; }
+
+
   #dmOut .d { width: 200px; cursor: pointer; } #dmOut .d img { aspect-ratio: 3 / 4; object-fit: contain; }
 </style>
 <script src="static/warp.js"></script>
@@ -295,7 +314,7 @@
 </head>
 <body>
 <div id="listPage">
-  <header><h1>Mockup in toàn thân</h1><span class="small">mỗi ảnh áo là một mẫu: AI tách áo thành từng mảnh để in design lên</span>
+  <header><h1>Mockup in toàn thân</h1><span class="info" tabindex="0" role="img" aria-label="Mỗi ảnh áo là một mẫu: AI tách áo thành từng mảnh để in design lên." data-tip="Mỗi ảnh áo là một mẫu: AI tách áo thành từng mảnh để in design lên."><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.9" r=".95" fill="currentColor"/></svg></span>
     <nav class="topnav"><a href="#/designs">Quản lý design</a><a href="#/rules">Quy tắc prompt</a><a href="#/setup">⚙ Cài đặt</a></nav></header>
   <div class="grid" id="grid">
     <div id="drop" tabindex="0" role="button"><b>＋ Tải ảnh áo</b><span class="small">bấm hoặc kéo ảnh vào đây<br>AI tự dựng mẫu (1–3 phút)</span>
@@ -308,7 +327,7 @@
 <div id="detailPage" hidden>
   <section id="pg"></section>
   <aside id="chat">
-    <header><b>💬 Sửa bằng chat</b><span class="small" id="chatWho"></span>
+    <header><b>💬 Sửa bằng chat<span class="info tip-r" tabindex="0" role="img" aria-label="Viết điều cần sửa ở mẫu này (vd. “nách phải lệch khỏi đường chỉ”, “bo cổ ăn vào da”), có thể bấm Khoanh lỗi để đánh dấu chỗ sai trên ảnh. Trợ lý AI chọn ở trang Cài đặt sẽ sửa rồi trả lời ở đây." data-tip="Viết điều cần sửa ở mẫu này (vd. “nách phải lệch khỏi đường chỉ”, “bo cổ ăn vào da”), có thể bấm Khoanh lỗi để đánh dấu chỗ sai trên ảnh. Trợ lý AI chọn ở trang Cài đặt sẽ sửa rồi trả lời ở đây."><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.9" r=".95" fill="currentColor"/></svg></span></b><span class="small" id="chatWho"></span>
       <button id="chatNew" title="Bắt đầu cuộc trò chuyện mới (agent quên các lượt trước)">Mới</button>
       <button id="chatHide" title="Ẩn khung chat">✕</button></header>
     <div id="chatLog"></div>
@@ -321,7 +340,7 @@
   </aside>
   <button id="chatOpen" hidden>💬 Chat sửa</button>
   <aside id="side">
-    <div class="top"><a href="#/">← Danh sách mẫu</a><div class="t" id="dname"></div><div id="dbadge"></div></div>
+    <div class="top"><a class="back" href="#/" title="Về danh sách mẫu"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Danh sách mẫu</a><div class="t" id="dname"></div><div id="dbadge"></div></div>
     <nav id="menu"></nav>
     <div id="prev"></div>
     <div class="foot" id="dfoot"></div>
@@ -425,6 +444,9 @@ $('drop').addEventListener('drop', e => upload(e.dataTransfer.files[0]));
 
 // ---------------------------------------------------------------------------------------------- the detail page
 // menu on the left = the build's steps, its live preview under it; the right is the step's playground
+// a description as an (i) with the text on hover (plain text; \n breaks a line)
+const infoTip = (t, cls = '') => `<span class="info ${cls}" tabindex="0" role="img" aria-label="${escH(t)}" data-tip="${escH(t)}"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.9" r=".95" fill="currentColor"/></svg></span>`;
+const stepHead = (key, t) => `<div class="stephead"><h3>${(STEPS.find(x => x.key === key) || {}).title || ''}</h3>${infoTip(t)}</div>`;
 const STEPS = [
   {key: 'white', title: '1. Chuẩn hoá: lớp áo + shadow', steps: ['normalize', 'light']},
   {key: 'split', title: '2. Tách mảnh', steps: ['paint', 'layers', 'pieces', 'seams']},
@@ -496,29 +518,37 @@ async function showRules(openPart) {
   const when = t => t ? new Date(t * 1000).toLocaleString('vi-VN', {dateStyle: 'short', timeStyle: 'short'}) : '';
   const sec = P => { const rows = D.rows.filter(r => r.part === P.key);
     return `<section class="panel stack rl" data-part="${P.key}"><h3>${esc(P.name)} <span class="small">${rows.filter(r => r.on !== false).length}/${rows.length} dòng đang bật</span></h3>
-      <table><thead><tr><th style="width:44px">Bật</th><th>Câu dặn AI vẽ ảnh (tiếng Anh, ngắn)</th><th style="width:28%">Ghi chú: lỗi gặp ở đâu</th><th style="width:120px"></th></tr></thead><tbody>
+      <table><thead><tr><th style="width:44px">Bật</th><th>Câu dặn AI vẽ ảnh (tiếng Anh, ngắn)</th><th style="width:28%">Ghi chú: lỗi gặp ở đâu</th><th style="width:170px"></th></tr></thead><tbody>
       ${rows.map(r => `<tr data-id="${r.id}" class="${r.on === false ? 'off' : ''}">
         <td><input type="checkbox" data-k="on" ${r.on === false ? '' : 'checked'}></td>
-        <td><textarea rows="1" data-k="text">${esc(r.text)}</textarea></td>
-        <td><textarea rows="1" data-k="note">${esc(r.note)}</textarea><div class="meta">${esc(r.source || '')} · ${when(r.updated)}</div></td>
-        <td><button data-act="save">Lưu</button> <button data-act="del" title="Xoá dòng">🗑</button> <span class="small" data-msg></span></td></tr>`).join('')}
+        <td><textarea rows="1" data-k="text" readonly>${esc(r.text)}</textarea></td>
+        <td><textarea rows="1" data-k="note" readonly>${esc(r.note)}</textarea><div class="meta">${esc(r.source || '')} · ${when(r.updated)}</div></td>
+        <td class="acts"><button data-act="edit">✎ Sửa</button><button data-act="save" class="primary">Lưu</button><button data-act="cancel">Huỷ</button>
+          <button data-act="del" title="Xoá dòng">🗑</button> <span class="small" data-msg></span></td></tr>`).join('')}
       <tr class="new"><td></td><td><textarea rows="2" data-k="text" placeholder="Thêm quy tắc mới…"></textarea></td>
         <td><textarea rows="2" data-k="note" placeholder="Lỗi đã gặp (mẫu nào, sai gì)"></textarea></td>
         <td><button data-act="add" class="primary">＋ Thêm</button> <span class="small" data-msg></span></td></tr>
       </tbody></table>
       <details ${openPart === P.key ? 'open' : ''}><summary class="small">Prompt sẽ gửi (gốc + các dòng đang bật)</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(P.prompt)}</pre></details>
     </section>`; };
-  pg.innerHTML = `<header><a href="#/">← Danh sách mẫu</a><h2>Quy tắc prompt</h2>
-    <span class="small">Mỗi dòng là một lỗi AI vẽ ảnh từng mắc và câu dặn để tránh lỗi đó. Dòng đang bật sẽ được gửi kèm ở lần tạo ảnh sau, cho mọi mẫu. Agent cũng tự thêm dòng sau khi soát ảnh.</span></header>
+  pg.innerHTML = `<header class="pagebar"><a class="back" href="#/" title="Về danh sách mẫu"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Danh sách mẫu</a><span class="sep"></span><h2>Quy tắc prompt</h2>${infoTip('Mỗi dòng là một lỗi AI vẽ ảnh từng mắc và câu dặn để tránh lỗi đó. Dòng đang bật được gửi kèm ở lần tạo ảnh sau, cho mọi mẫu. Agent cũng tự thêm dòng sau khi soát ảnh.')}</header>
     ${D.parts.map(sec).join('')}`;
   // a rule reads as text: each box as tall as its text, "Lưu" only once the row has changed
   const grow = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
-  pg.querySelectorAll('.rl textarea').forEach(t => { grow(t);
-    t.addEventListener('input', () => { grow(t); t.closest('tr').classList.add('dirty'); }); });
+  const growAll = () => pg.querySelectorAll('.rl textarea').forEach(grow);
+  pg.querySelectorAll('.rl textarea').forEach(t => t.addEventListener('input', () => grow(t))); growAll();
+  if (pg._ro) pg._ro.disconnect();  // one watcher: the page is redrawn after every save
+  pg._ro = new ResizeObserver(() => { if (!pg.hidden) growAll(); }); pg._ro.observe(pg);
+  const editing = (tr, on) => { tr.classList.toggle('editing', on);
+    tr.querySelectorAll('textarea').forEach(t => { if (on) { t.dataset.was = t.value; t.readOnly = false; } else { t.readOnly = true; } grow(t); });
+    if (on) tr.querySelector('textarea').focus(); };
+  pg.querySelectorAll('.rl tr[data-id] textarea').forEach(t => t.addEventListener('dblclick', () => { if (t.readOnly) editing(t.closest('tr'), true); }));
   pg.querySelectorAll('section[data-part]').forEach(secEl => secEl.addEventListener('click', async e => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
     const tr = b.closest('tr'), msg = tr.querySelector('[data-msg]'), part = secEl.dataset.part;
     const val = k => tr.querySelector(`[data-k="${k}"]`);
+    if (b.dataset.act === 'edit') return editing(tr, true);
+    if (b.dataset.act === 'cancel') { tr.querySelectorAll('textarea').forEach(t => t.value = t.dataset.was ?? t.value); return editing(tr, false); }
     b.disabled = true; msg.textContent = '…';
     try {
       if (b.dataset.act === 'add') {
@@ -588,13 +618,13 @@ async function showSetup() {
   const radios = (name, opts, hint) => Object.entries(opts).map(([k, v]) => `<label class="suopt"><input type="radio" name="${name}" value="${k}">
     <span><b>${esc(Array.isArray(v) ? v[0] : v)}</b> <span class="small">${esc(Array.isArray(v) ? v[1] : hint[k])}</span></span></label>
     <div class="supane" data-for="${name}:${k}" hidden>${(name === 'img' ? imgHow : agHow)[k]}</div>`).join('');
-  pg.innerHTML = `<header><a href="#/">← Danh sách mẫu</a><h2>Cài đặt</h2></header>
+  pg.innerHTML = `<header class="pagebar"><a class="back" href="#/" title="Về danh sách mẫu"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Danh sách mẫu</a><span class="sep"></span><h2>Cài đặt</h2></header>
     <div class="su">
-      <section><h3>1. Tạo ảnh bằng gì?</h3><p class="small">Dùng để vẽ áo trắng và chia mảnh áo.</p>${radios('img', SETUP_IMG, SETUP_IMG_HINT)}
+      <section><h3>1. Tạo ảnh bằng gì? ${infoTip('Dùng để vẽ áo trắng và chia mảnh áo.')}</h3>${radios('img', SETUP_IMG, SETUP_IMG_HINT)}
         <button class="sumore" id="suMore">Cách khác (Azure, máy chủ riêng) ▾</button></section>
-      <section><h3>2. Ai soát và sửa mockup?</h3><p class="small">Một trợ lý AI xem kết quả từng bước và tự sửa chỗ sai.</p>${radios('ag', AG, {})}</section>
+      <section><h3>2. Ai soát và sửa mockup? ${infoTip('Một trợ lý AI xem kết quả từng bước và tự sửa chỗ sai.')}</h3>${radios('ag', AG, {})}</section>
       <div class="row"><button id="suSave" class="primary">Lưu cài đặt</button><span id="suMsg"></span></div>
-      <details><summary>Nâng cao (không cần đụng tới)</summary><table class="sut" style="margin-top:6px"><tbody>
+      <details><summary>Nâng cao</summary><table class="sut" style="margin-top:6px"><tbody>
         <tr><td>Model tạo ảnh</td><td><input id="suImgModel" size="24" placeholder="để trống: mặc định"> <span class="small">không dùng cho Codex</span></td></tr>
         <tr><td>Chất lượng ảnh</td><td><select id="suImgQ"><option value="">mặc định</option>${['low', 'medium', 'high', '1K', '2K', '4K'].map(q => `<option>${q}</option>`).join('')}</select> <span class="small">OpenAI / Azure: low · medium · high; Gemini / fal: 1K · 2K · 4K</span></td></tr>
         <tr><td>Codex CLI</td><td>lệnh <input id="suCxCmd" size="12" placeholder="codex"> thư mục đăng nhập <input id="suCxHome" size="18" placeholder="~/.codex"> model <input id="suCxModel" size="12" placeholder="mặc định"></td></tr>
@@ -687,7 +717,7 @@ function chatRender() {
     const meta = m.status === 'running' ? '' : `<div class="meta">${{done: '✓', failed: '✗ lỗi', stopped: '■ đã dừng'}[m.status] || ''}${m.s ? ' · ' + m.s + ' s' : ''}${m.cost_usd && m.runner === 'claude-cli' && m.auth === 'api_key' ? ' · $' + (+m.cost_usd).toFixed(3) : ''}${m.runner ? ' · ' + escH(m.runner) : ''}</div>`;
     const re = m.changed && m.status !== 'running' ? '<div class="meta"><button class="small" data-reload>↻ Xem thay đổi</button> agent đã sửa mẫu</div>' : '';
     return `<div class="cm agent ${m.status}">${tools}${body}${meta}${re}</div>`;
-  }).join('') : `<p class="note small">Viết điều cần sửa ở mẫu này (vd. "nách phải lệch khỏi đường chỉ", "bo cổ ăn vào da"), có thể bấm <b>Khoanh lỗi</b> để đánh dấu chỗ sai trên ảnh. Trợ lý AI chọn ở trang Cài đặt sẽ sửa rồi trả lời ở đây.</p>`;
+  }).join('') : `<p class="note small">Chưa có tin nhắn.</p>`;
   log.querySelectorAll('[data-reload]').forEach(b => b.onclick = chatReloadStep);
   if (near || d.running) log.scrollTop = log.scrollHeight;
 }
@@ -810,7 +840,7 @@ async function showDesigns(kind) {
   const info = await api('GET', `/print-templates/${kind}/design-slots`), [CW, CH] = info.canvas, slots = info.slots, order = Object.keys(slots);
   if (!DMS.sel || !slots[DMS.sel]) DMS.sel = order[0];
   const subsOf = s => order.filter(o => o.startsWith(s + '.'));
-  pg.innerHTML = `<header><a href="#/">← Danh sách mẫu</a><h2>Quản lý design</h2>
+  pg.innerHTML = `<header class="pagebar"><a class="back" href="#/" title="Về danh sách mẫu"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Danh sách mẫu</a><span class="sep"></span><h2>Quản lý design</h2>
       <div class="seg">${kinds.map(k => `<button data-k="${k.kind}" class="${k.kind === kind ? 'on' : ''}">${k.name || k.kind}</button>`).join('')}</div></header>
     <div class="ws4 dmws">
       <div class="w4opts"><div class="grp"><b id="dmTitle"></b></div>
@@ -831,8 +861,8 @@ async function showDesigns(kind) {
       <div class="w4status"><span>${CW}×${CH} px</span><span style="flex:1"></span>
         <span>Bấm mảnh để chọn · Kéo trong mảnh: di chuyển ảnh · Góc: to / nhỏ · Núm tròn: xoay (Shift: bước 15°) · Kéo chỗ trống / Space: kéo khung · Lăn: phóng to · Thả ảnh vào mảnh</span></div>
     </div>
-    <div class="panel stack" id="dmApplyBox"><div class="row" style="margin:0"><p class="cap" style="flex:1">Áp vào mockup cùng template</p></div>
-      <div class="libs" id="dmOut"><span class="small">Lưu design, rồi bấm “Áp vào mockup” để vẽ nó lên mọi mockup dùng template này. Bấm một mockup để mở ở bước 4.</span></div></div>`;
+    <div class="panel stack" id="dmApplyBox"><div class="row" style="margin:0"><p class="cap" style="flex:1">Áp vào mockup cùng template ${infoTip('Lưu design, rồi bấm “Áp vào mockup” để vẽ nó lên mọi mockup dùng template này. Bấm một mockup để mở ở bước 4.', 'tip-up')}</p></div>
+      <div class="libs" id="dmOut"><span class="small">Chưa áp vào mockup nào.</span></div></div>`;
   pg.querySelectorAll('[data-k]').forEach(b => b.onclick = () => location.hash = `#/designs/${b.dataset.k}`);
   const say = m => $('dmMsg').textContent = m;
   const tplUrl = f => LIBIM[`tpl:${kind}/${f}`] = LIBIM[`tpl:${kind}/${f}`] || blobUrl(`/print-templates/${kind}/files/${f}`);
@@ -1196,7 +1226,7 @@ async function gridRefBox(r, el) {
   let info;
   try { info = await api('GET', `/templates/${r.id}/grid-reference`); }
   catch (e) { box.innerHTML = `<p class="note">Ảnh lưới tham chiếu: ${e.message}</p>`; return; }
-  box.innerHTML = `<h3>Ảnh lưới tham chiếu <span class="small">gửi Codex (0đ) để vẽ người mặc áo in ô đánh số — agent bước 3 đọc nhãn trên ảnh này</span></h3>
+  box.innerHTML = `<h3>Gửi AI vẽ ${infoTip('Gửi Codex (0đ) để vẽ người mặc áo in ô đánh số; agent bước 3 đọc nhãn trên ảnh này.')}</h3>
     <div class="thumbs">
       <figure><figcaption>Ảnh 1: áo trắng</figcaption><div data-f="white"></div></figure>
       <figure><figcaption>Ảnh 2: template đã cắt</figcaption><div data-f="grid_ref_template"></div></figure>
@@ -1302,8 +1332,7 @@ const VIEW = {
   async white(r, el, prev) {
     // the photo split like a 2D mockup: the garment layer (cut out, transparent around), its shadow and its highlight;
     // the white version is where the light comes from. The next steps split the garment layer into pieces.
-    el.innerHTML = `<p class="note">AI đổi áo thành vải trắng trơn (giữ nguyên nếp, form, vị trí) rồi tách ảnh thành các lớp như mockup 2D:
-      <b>lớp áo</b> (cắt khỏi nền), <b>shadow</b> (đen, Multiply) và <b>highlight</b> (trắng, Screen). Bước sau tách lớp áo thành từng mảnh.</p>
+    el.innerHTML = `${stepHead('white', 'AI đổi áo thành vải trắng trơn (giữ nguyên nếp, form, vị trí) rồi tách thành các lớp như mockup 2D: lớp áo (cắt khỏi nền), shadow (đen, Multiply) và highlight (trắng, Screen). Bước sau tách lớp áo thành từng mảnh.')}
       <div class="thumbs">${['garment', 'shadow', 'highlight'].map(n => `<figure><figcaption>${{garment: 'Lớp áo', shadow: 'Shadow (Multiply)', highlight: 'Highlight (Screen)'}[n]}
         <a href="#" data-dl="${n}">⬇ tải</a></figcaption><img data-ly="${n}" style="background:${n === 'highlight' ? '#7f7f7f' : n === 'shadow' ? '#fff' : ''}" class="${n === 'garment' ? 'checker' : ''}"></figure>`).join('')}
         <figure data-src="original"><figcaption>Ảnh gốc</figcaption></figure><figure data-src="white"><figcaption>Áo trắng (nguồn bóng sáng)</figcaption></figure></div>`;
@@ -1323,8 +1352,7 @@ const VIEW = {
   },
   async split(r, el, prev) {
     // the editor shows the pieces as layers on its left (eye, download, + new piece); this page keeps the previews
-    el.innerHTML = `<p class="note">Lớp áo trắng (bước 1) tách thành từng mảnh, mỗi mảnh một màu — danh sách mảnh ở cột trái như layer.
-      Chọn mảnh rồi tô / tẩy / khoanh vùng, xong bấm <b>Lưu</b>. Mảnh chưa có: <b>＋ Tạo mảnh</b>.</p>`;
+    el.innerHTML = stepHead('split', 'Áo trắng (bước 1) tách thành từng mảnh, mỗi mảnh một màu; danh sách mảnh ở cột trái như layer. Chọn mảnh rồi tô / tẩy / khoanh vùng, xong bấm Lưu. Mảnh chưa có: + Tạo mảnh.');
     const st = (CS[r.id] = CS[r.id] || {sel: 'F'});
     const frame = editor(r.id, st.sel); frame.style.height = 'calc(100vh - 80px)'; el.appendChild(frame);
     const cut = document.createElement('img'); cut.style.cssText = 'max-height:300px;width:100%;object-fit:contain;display:block';
@@ -1360,17 +1388,16 @@ const VIEW = {
     catch (e) { el.innerHTML = `<p class="note err-note">Chưa có template in: ${e.message}</p>`; return; }
     const kind = info.kind, order = Object.keys(info.crops), F = FT[r.id] = FT[r.id] || {};
     if (!F.sel || !info.crops[F.sel]) F.sel = order[0];
-    el.innerHTML = `<p class="note">Template: <b>${info.spec.name || kind}</b>. Máy đã đặt sẵn lưới cho từng mảnh. Muốn chỉnh thì kéo điểm lưới
-      cho đường may của template (nét đứt xanh) nằm đúng mép mảnh, rồi bấm <b>Lưu lưới</b>. Lưới đã lưu dùng cho mọi design ở bước 4.</p>
+    el.innerHTML = `${stepHead('fit', `Template: ${info.spec.name || kind}. Máy đã đặt sẵn lưới cho từng mảnh. Muốn chỉnh thì kéo điểm lưới cho đường may của template (nét đứt xanh) nằm đúng mép mảnh, rồi bấm Lưu lưới. Lưới đã lưu dùng cho mọi design ở bước 4.`)}
       <div class="tbar"><div class="pchips" id="fchips">${order.map(p => `<button data-p="${p}">${PIECE_VI[p] || p}</button>`).join('')}</div></div>
       <div class="panel" id="fwarp" style="height:calc(100vh - 210px);min-height:480px;overflow:hidden"></div>
-      <details id="fref" class="refwrap"><summary>Ảnh lưới tham chiếu <span class="small">AI vẽ người mặc áo in ô số; agent đọc nhãn trên ảnh này để chỉnh lưới</span></summary></details>`;
+      <details id="fref" class="refwrap"><summary>Ảnh lưới tham chiếu ${infoTip('AI vẽ người mặc áo in ô số; agent đọc nhãn trên ảnh này để chỉnh lưới.', 'tip-up')}</summary></details>`;
     gridRefBox(r, $('fref'));
     // the playground takes all the height left below it (whatever sits above: the note, the piece chips)
     const fitH = () => { const w = $('fwarp'); if (!w) return window.removeEventListener('resize', fitH);
       w.style.height = Math.max(480, innerHeight - w.getBoundingClientRect().top - 50) + 'px'; };  // 50: the reference line below
     window.addEventListener('resize', fitH); requestAnimationFrame(fitH);
-    const fsc = await scoreBox(r, 'fit', el, {after: el.querySelector('p.note'), onScores: s => {
+    const fsc = await scoreBox(r, 'fit', el, {after: el.querySelector('.stephead'), onScores: s => {
       el.querySelectorAll('#fchips [data-p]').forEach(b => { const v = (s.pieces || {})[b.dataset.p];
         b.innerHTML = `${PIECE_VI[b.dataset.p] || b.dataset.p} ${v ? scoreTag(v.score, s.pass) : ''}`; });
     }});
@@ -1400,8 +1427,7 @@ const VIEW = {
     // a test bench laid out like step 2's editor: the options bar, the list on the left, the mockup in a zoom / pan
     // canvas. Two ways to test: a ready design of the template, or a sample pattern piece by piece
     const mode = DM[r.id] = DM[r.id] || 'print';
-    el.innerHTML = `<p class="note">Thử ghép design lên mockup để so độ khớp: chọn ở cột trái. Ảnh lăn để phóng to, kéo để di chuyển;
-      <b>So sánh</b> kéo thanh giữa ảnh gốc và mockup.</p>`;
+    el.innerHTML = stepHead('design', 'Thử ghép design lên mockup để so độ khớp: chọn ở cột trái. Lăn chuột để phóng to, kéo để di chuyển; So sánh: kéo thanh giữa ảnh gốc và mockup.');
     const W = ws4(el, r.id);
     W.mode(mode, m => { if (DM[r.id] === m) return; DM[r.id] = m; prev.innerHTML = ''; VIEW.design(r, el, prev); });
     await VIEW[mode === 'print' ? 'designPrint' : 'designPieces'](r, W, prev);

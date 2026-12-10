@@ -94,6 +94,20 @@ def _public(host: str) -> None:
 
 
 
+def _split_fracs(fr, n: int, m: int):
+    """Uneven lattice fractions `fr` (n + 1) after the lattice went to m lines (each cell split m / n ways); None:
+    even, or the split is not whole."""
+    if fr is None or m == n:
+        return fr if m == n else None
+    if m % n:
+        return None
+    k = m // n
+    out = [fr[0]]
+    for a, b in zip(fr, fr[1:]):
+        out += [a + (b - a) * i / k for i in range(1, k + 1)]
+    return out
+
+
 def hood_cover(base: str, hood, mask) -> tuple:
     """(covered px, hood_neck applies) for a body piece next to the hood: the hood lies over F's / B's neckline, its
     edge there is no seam and is not measured. Only a front gets hood_neck (the neck drawn out to the hood's edge);
@@ -938,7 +952,7 @@ class Service:
                     if printfile._base(layer.piece) in printfile.DART_PIECES else {}
                 gd = printfile.dart_box(dpart.get("polygon"), crops[layer.piece]) if dpart else None
                 st = draw._memo("grid", [g.model_dump_json(), json.dumps(layer.mesh.model_dump(mode="json")), "shut1"],
-                                lambda layer=layer, g=g, gd=gd: printfile.grid_map(
+                                lambda layer=layer, g=g, gd=gd: self._spaced(g.us, g.vs, printfile.grid_map,
                                     np.asarray(g.points), g.cols, g.rows, layer.mesh,
                                     grid=max(48, 3 * max(g.cols, g.rows)), dart=gd))
                 maps[layer.piece] = (st * (w, h) + (x, y)) / (W, H)
@@ -1048,7 +1062,14 @@ class Service:
         return {"kind": kind, "name": spec.get("name") or printfile.KIND_NAMES.get(kind, kind), "piece": piece,
                 "canvas": spec["canvas"], "crop": crops[piece], "cols": cols, "rows": rows,
                 "points": [list(p) for p in g.points] if saved else auto.round(2).tolist(),
-                "auto": auto.round(2).tolist(), "saved": saved, "dart": dart}
+                "auto": auto.round(2).tolist(), "saved": saved, "dart": dart,
+                "us": g.us if saved else None, "vs": g.vs if saved else None}
+
+    @staticmethod
+    def _spaced(us, vs, fn, *a, **kw):
+        """fn(*a, **kw) with a saved grid's own column / row fractions (printfile.grid_spacing)."""
+        with printfile.grid_spacing(us, vs):
+            return fn(*a, **kw)
 
     def set_print_grid(self, template_id: str, piece: str, body: dict) -> dict:
         """{cols, rows, points} saves the piece's fit grid; {reset: true} drops it (the machine's fit again)."""
@@ -1060,8 +1081,12 @@ class Service:
             pieces = [x.piece for x in t.layers if x.printable]
             kind = t.printKind or printfile.guess_kind(pieces)
             from fullprint.template import PrintGrid
-            layer.printGrid = PrintGrid(kind=kind, cols=int(body.get("cols") or 0), rows=int(body.get("rows") or 0),
-                                        points=[(float(p[0]), float(p[1])) for p in body.get("points") or []])
+            fr = {k: [float(v) for v in body[k]] for k in ("us", "vs") if body.get(k) is not None}
+            try:
+                layer.printGrid = PrintGrid(kind=kind, cols=int(body.get("cols") or 0), rows=int(body.get("rows") or 0),
+                                            points=[(float(p[0]), float(p[1])) for p in body.get("points") or []], **fr)
+            except ValueError as exc:
+                raise AopError(str(exc)) from None
             return {"piece": piece, "saved": True}
         return self._edit(template_id, fn)
 
@@ -1382,7 +1407,8 @@ class Service:
         saved grid, else the machine's fit through the piece's mesh)."""
         from fullprint import checks
         g, mask, seam, prep, _ = self._grid_ctx(template_id, piece)
-        out = checks.grid_check(g["points"], g["cols"], g["rows"], mask, seam, g["vis"],
+        out = self._spaced(g.get("us"), g.get("vs"), checks.grid_check, g["points"], g["cols"], g["rows"], mask,
+                           seam, g["vis"],
                                  covered=g.get("covered"), under=g.get("under"),
                                  body=printfile._base(piece) in ("F", "B"),
                                  hood=g.get("hood", False), box_wh=g["crop"][2:4], dart=g.get("dart"),
@@ -1618,22 +1644,24 @@ class Service:
         g, mask, seam, prep, spec = self._grid_ctx(template_id, piece)
         photo = (np.clip(prep.photo, 0, 1) * 255 + 0.5).astype(np.uint8)
         design = self._grid_design(g["kind"], spec, g["crop"])
-        return checks.grid_view(photo, mask, g["points"], g["cols"], g["rows"], seam, design, vis=g["vis"], box=box,
-                                dart=g.get("dart"))
+        return self._spaced(g.get("us"), g.get("vs"), checks.grid_view, photo, mask, g["points"], g["cols"],
+                            g["rows"], seam, design, vis=g["vis"], box=box, dart=g.get("dart"))
 
     def _grid_history(self, template_id: str, piece: str) -> Path:
         d = self._dir(template_id) / "grid-history"
         d.mkdir(exist_ok=True)
         return d / f"{piece}.json"
 
-    def _grid_save(self, template_id: str, piece: str, cols: int, rows: int, points, note: str) -> None:
-        """Save a piece's grid (the one before goes on its undo list), publish (the render uses it at once)."""
+    def _grid_save(self, template_id: str, piece: str, cols: int, rows: int, points, note: str,
+                   us=None, vs=None) -> None:
+        """Save a piece's grid (the one before goes on its undo list), publish (the render uses it at once).
+        us / vs: the lattice's column / row fractions when uneven (None = even)."""
         prev = self.print_grid(template_id, piece)
         f = self._grid_history(template_id, piece)
         hist = json.loads(f.read_text()) if f.is_file() else []
-        hist.append({k: prev[k] for k in ("cols", "rows", "points", "saved")})
+        hist.append({k: prev.get(k) for k in ("cols", "rows", "points", "saved", "us", "vs")})
         f.write_text(json.dumps(hist[-30:]))
-        self.set_print_grid(template_id, piece, {"cols": cols, "rows": rows,
+        self.set_print_grid(template_id, piece, {"cols": cols, "rows": rows, "us": us, "vs": vs,
                                                  "points": np.asarray(points, float).round(2).tolist()})
         self.publish(template_id, note)
 
@@ -1709,12 +1737,13 @@ class Service:
             raise AopError("ops: a non-empty list")
         g, mask, seam, _, _ = self._grid_ctx(template_id, piece)
         try:
-            pts, report = checks.grid_ops(g["points"], g["cols"], g["rows"], ops, mask, seam, g["vis"],
-                                          dart=g.get("dart"), refine=True)
+            pts, report = self._spaced(g.get("us"), g.get("vs"), checks.grid_ops, g["points"], g["cols"], g["rows"],
+                                       ops, mask, seam, g["vis"], dart=g.get("dart"), refine=True)
         except ValueError as exc:
             raise AopError(str(exc)) from None
         cols, rows = next((r["lattice"] for r in reversed(report) if r.get("lattice")), (g["cols"], g["rows"]))
-        self._grid_save(template_id, piece, cols, rows, pts, f"chỉnh lưới {piece}")
+        us, vs = (_split_fracs(g.get(k), n, m) for k, n, m in (("us", g["cols"], cols), ("vs", g["rows"], rows)))
+        self._grid_save(template_id, piece, cols, rows, pts, f"chỉnh lưới {piece}", us, vs)
         return {"ops": report, **self.grid_check(template_id, piece)}
 
     def grid_undo(self, template_id: str, piece: str) -> dict:
@@ -1920,7 +1949,8 @@ class Service:
         mv *= (np.minimum(n, max_px) / np.maximum(n, 1e-9))[:, None]
         new = P + mv * fade[:, None]
         before = checks_mod().score_grid(self.grid_check(template_id, piece))["score"]
-        self._grid_save(template_id, piece, g["cols"], g["rows"], new, f"lưới {piece} theo nếp ảnh tham chiếu")
+        self._grid_save(template_id, piece, g["cols"], g["rows"], new, f"lưới {piece} theo nếp ảnh tham chiếu",
+                        g.get("us"), g.get("vs"))
         out = self.grid_check(template_id, piece)
         return {"flow": stats.get(piece), "moved_median_px": round(float(np.median(np.hypot(*(mv * fade[:, None]).T))), 1),
                 "score_before": before, "score": checks_mod().score_grid(out)["score"], **out}

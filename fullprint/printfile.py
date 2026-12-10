@@ -19,6 +19,8 @@ sample design (if any) into the library as one design among the others.
 one prints from; a piece the photo shows as its own (a hem band, the cuffs) is cut off its body's box."""
 import json
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 import cv2
@@ -790,9 +792,28 @@ def grid_tris(cols: int, rows: int) -> np.ndarray:
     return np.asarray(t, np.int64)
 
 
-def grid_st(cols: int, rows: int) -> np.ndarray:
-    """(n, 2) template fractions of the lattice nodes, row by row."""
-    s, t = np.meshgrid(np.linspace(0, 1, cols + 1), np.linspace(0, 1, rows + 1))
+_SPACING: ContextVar = ContextVar("grid_spacing", default=None)
+
+
+@contextmanager
+def grid_spacing(us=None, vs=None):
+    """A saved grid's own column / row fractions (PrintGrid.us / vs: lines inserted or removed in the step 3 editor)
+    for every grid_st inside - the checks and the render read the lattice through it."""
+    tok = _SPACING.set((us, vs) if us is not None or vs is not None else None)
+    try:
+        yield
+    finally:
+        _SPACING.reset(tok)
+
+
+def grid_st(cols: int, rows: int, us=None, vs=None) -> np.ndarray:
+    """(n, 2) template fractions of the lattice nodes, row by row: even, or the column / row fractions `us` / `vs`
+    (else the ones grid_spacing set, when their counts fit)."""
+    if us is None and vs is None and _SPACING.get() is not None:
+        us, vs = _SPACING.get()
+    u = np.asarray(us, float) if us is not None and len(us) == cols + 1 else np.linspace(0, 1, cols + 1)
+    v = np.asarray(vs, float) if vs is not None and len(vs) == rows + 1 else np.linspace(0, 1, rows + 1)
+    s, t = np.meshgrid(u, v)
     return np.stack([s.ravel(), t.ravel()], 1)
 
 

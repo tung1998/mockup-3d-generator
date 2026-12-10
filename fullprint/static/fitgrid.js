@@ -8,12 +8,23 @@
 window.AopFitGrid = (() => {
   const css = `
   .fg { display: flex; flex-direction: column; gap: 8px; height: 100%; }
+.fg-dims { position: relative; display: inline-flex; align-items: center; }
+.fg-dims { gap: 4px; }
+.fg-dims input { width: 52px; text-align: center; -moz-appearance: textfield; }
+.fg-dims input::-webkit-inner-spin-button, .fg-dims input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.fg-dims .x { color: var(--txt-2); }
+.fg-dims > button { height: 26px; min-width: 0; padding: 0 6px; border: 0 !important; background: transparent !important; box-shadow: none; color: var(--txt-2); font-size: 12px; }
+.fg-dims ul { position: absolute; top: calc(100% + 4px); left: 0; z-index: 50; margin: 0; padding: 4px; list-style: none; min-width: 100%;
+  background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-2); box-shadow: 0 6px 18px #0008; }
+.fg-dims li { padding: 5px 10px; border-radius: var(--r-1); cursor: pointer; white-space: nowrap; } .fg-dims li:hover, .fg-dims li.on { background: var(--sel); }
   .fg-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
   .fg-bar .sp { flex: 1; } .fg-bar .msg { font-size: 12px; opacity: .8; width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
   .fg-bar .info { cursor: help; opacity: .7; padding: 0 4px; }
   .fg-bar input[type=range] { width: 140px; vertical-align: middle; }
   .fg-stage { position: relative; flex: 1; min-height: 420px; background: #2a2a2a; border-radius: 10px; overflow: hidden; }
   .fg-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  .fg-pop { position: absolute; z-index: 20; display: flex; gap: 4px; padding: 4px; background: var(--bg-2, #1e1e1e); border: 1px solid var(--line-2, #444); border-radius: 8px; box-shadow: 0 6px 18px #0008; }
+  .fg-pop button { font-size: 12px; padding: 4px 10px; }
   .fg-seg { display: inline-flex; border-radius: 7px; overflow: hidden; border: 1px solid #0003; }
   .fg-seg button { border: 0; border-radius: 0; margin: 0; }
   .fg-seg button.on { background: #0a84ff; color: #fff; }
@@ -26,17 +37,17 @@ window.AopFitGrid = (() => {
     host.innerHTML = `<div class="fg">
       <div class="fg-bar"><b>${o.title || o.piece}</b>
         <span class="fg-seg"><button data-k="m-xf" title="Biến đổi cả template: kéo trong khung để dời, kéo ô vuông ở góc để co giãn (giữ tỉ lệ; Shift: tự do; Alt: quanh tâm), kéo nút tròn để xoay (Shift: bước 15°) · phím T">✥ Biến đổi</button><button data-k="m-warp" title="Uốn lưới: kéo từng điểm, các điểm quanh nó đi theo (Vùng kéo; Shift: chỉ một điểm) · phím W">⌇ Uốn lưới</button></span>
-        <label>Ô <select data-k="n"><option value="4x6">4×6</option><option value="6x8">6×8</option><option value="8x10">8×10</option><option value="10x14">10×14</option><option value="15x19">15×19</option></select></label>
+        <label>Ô <span class="fg-dims"><input data-k="nc" type="number" min="1" max="80" title="Số cột (1–80), Enter để áp" aria-label="Số cột"><span class="x">×</span><input data-k="nr" type="number" min="1" max="80" title="Số hàng (1–80), Enter để áp" aria-label="Số hàng"><button type="button" data-k="nList" tabindex="-1" aria-label="Chọn số ô">▾</button><ul data-k="nMenu" hidden></ul></span></label>
         <label title="Lớp mảnh phủ mờ lên template để so: mảnh in đánh số = ảnh lưới tham chiếu (Codex) cắt theo mảnh — số trên đó phải trùng số của template">Lớp mảnh <select data-k="layer"><option value="off">Tắt</option><option value="white">Mảnh trắng</option><option value="ref">Mảnh in đánh số</option></select></label>
         <label title="Độ mờ của lớp mảnh">Độ hiện <input type="range" data-k="op" min="0" max="100" value="50"></label>
         <label title="Viền mảnh mockup (đỏ)"><input type="checkbox" data-k="edge" checked> Viền</label>
         <label data-k="radl" title="Kéo một điểm thì các điểm quanh nó đi theo trong bán kính này (số ô)">Vùng kéo <input type="range" data-k="rad" min="0" max="160" value="50"></label>
         <span data-k="lines" class="fg-seg"><button data-k="straight" title="Các điểm đã chọn nằm thẳng hàng giữa hai điểm đầu cuối của mỗi hàng / cột (giữ khoảng cách tương đối) · phím L">⟋ Thẳng hàng</button><button data-k="curve" title="Uốn các điểm đã chọn theo một đường cong mượt (hai đầu giữ nguyên, khử chỗ gãy khúc) · phím C">⌒ Uốn mượt</button></span>
         <button data-k="bendbtn" title="Cong / giãn / duỗi các hàng, cột và Cầu (phồng như mặt cầu) cho nhóm điểm đã chọn (không chọn: cả lưới) — hai đầu mỗi hàng / cột giữ nguyên · phím B">⌓ Cong / giãn / cầu</button>
-        <button data-k="undo" title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button>
+        <button data-k="undo" title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button><button data-k="redo" title="Làm lại (Ctrl+Shift+Z / Ctrl+Y)">↷ Làm lại</button>
         <button data-k="auto" title="Đặt lưới về vị trí máy tự ghép">Máy tự ghép lại</button>
         <button data-k="flat" title="Lưới phẳng: ô đều, giữ đúng tỉ lệ khung template, phủ kín mảnh mockup">Reset phẳng</button>
-        <span class="info" data-k="hint">ⓘ</span>
+        <span class="info" data-k="hint" tabindex="0" role="img">ⓘ</span>
         <span class="sp"></span><span class="msg" data-k="msg"></span>
         <button data-k="save" class="primary">Lưu lưới</button></div>
       <div class="fg-bar" data-k="bendbar" style="display:none">
@@ -50,10 +61,12 @@ window.AopFitGrid = (() => {
         <label title="Hiệu ứng mặt cầu trong hình elip của nhóm: phải = phồng (ô giữa to, ô ra mép nhỏ dần), trái = lõm; mép elip giữ nguyên">Cầu <input type="range" data-k="dm" min="-90" max="90" value="0"></label>
         <span data-k="bendval" style="font-size:12px;opacity:.8;min-width:150px"></span>
         <button data-k="bendok" title="Giữ kết quả, đặt các thanh về 0 để chỉnh tiếp">Xong</button></div>
-      <div class="fg-stage"><canvas></canvas></div></div>`;
+      <div class="fg-stage"><canvas></canvas><div class="fg-pop" data-k="pop" hidden><button data-k="delC">Xoá cột</button><button data-k="delR">Xoá hàng</button></div></div></div>`;
     const q = k => host.querySelector(`[data-k="${k}"]`), cv = host.querySelector('canvas'), ctx = cv.getContext('2d');
     const say = m => q('msg').textContent = m;
-    let G = null, pts = [], tpl = null, shut = null, dartD = null, piece = null, edge = null, box = null, space = false, hist = [], dirty = false, k = 1, ox = 0, oy = 0, drag = null, queued = false, alive = true, mode = 'xf', sel = -1, selAng = -Math.PI / 2, group = null;
+    // the undo stack: every new edit pushes onto it and so drops what Ctrl+Shift+Z could redo
+    const newHist = () => { const h = []; h.push = function (...a) { fut.length = 0; setTimeout(() => { if (typeof undoBtns === 'function') undoBtns(); }); return Array.prototype.push.apply(this, a); }; return h; };
+    let G = null, pts = [], tpl = null, shut = null, dartD = null, piece = null, edge = null, box = null, space = false, hist = newHist(), fut = [], dirty = false, k = 1, ox = 0, oy = 0, drag = null, queued = false, alive = true, mode = 'xf', sel = -1, selAng = -Math.PI / 2, group = null;
 
     const off = [];
     const on = (t, ev, fn, opt) => { t.addEventListener(ev, fn, opt); off.push(() => t.removeEventListener(ev, fn, opt)); };
@@ -81,12 +94,18 @@ window.AopFitGrid = (() => {
         try { im.src = await o.blobUrl(`/templates/${o.templateId}/layers/${layerFile}?src=ref`); } catch (e) { res(false); } });
       return refImg;
     }
-    function showDims() {
-      const v = `${G.cols}x${G.rows}`;  // (the value set first fell to "" when not listed: the added option had no value)
-      if (![...q('n').options].some(x => x.value === v)) q('n').insertAdjacentHTML('beforeend', `<option value="${v}">${G.cols}×${G.rows}</option>`);
-      q('n').value = v;
-    }
-    const tagged = () => Object.assign(pts.map(p => p.slice()), {dims: [G.cols, G.rows]});  // an undo step that knows its lattice
+    // the grid size: pick a preset or type cols x rows (1..80 each)
+    const DIMS = [[4, 6], [6, 8], [8, 10], [10, 14], [15, 19], [20, 25], [30, 38], [48, 4]];
+    const dimTxt = (c, r) => `${c}×${r}`;
+    const parseDims = t => { const m = String(t).match(/^\s*(\d{1,2})\s*[x×*,\s]\s*(\d{1,2})\s*$/i); if (!m) return null;
+      const n = [+m[1], +m[2]]; return n.every(v => v >= 1 && v <= 80) ? n : null; };
+    function showDims() { q('nc').value = G.cols; q('nr').value = G.rows; q('nc').classList.remove('bad'); q('nr').classList.remove('bad'); }
+    const typedDims = () => { const n = [+q('nc').value, +q('nr').value]; return n.every(v => Number.isInteger(v) && v >= 1 && v <= 80) ? n : null; };
+    // the lattice's column / row fractions on the template (0..1): even, until a line is inserted / removed
+    const even = n => Array.from({length: n + 1}, (_, i) => i / n);
+    const isEven = f => f.every((v, i) => Math.abs(v - i / (f.length - 1)) < 1e-6);
+    const tagged = () => Object.assign(pts.map(p => p.slice()), {dims: [G.cols, G.rows], us: G.us.slice(), vs: G.vs.slice()});  // an undo step that knows its lattice
+    const subdiv = (f, k) => { if (k <= 1) return f; const o = [f[0]]; for (let i = 0; i < f.length - 1; i++) for (let m = 1; m <= k; m++) o.push(f[i] + (f[i + 1] - f[i]) * m / k); return o; };
     // checks.refine_lattice: every cell split fc x fr, the new nodes on Catmull-Rom curves through the old ones (a
     // bend / dome on a block of few cells only moved the nodes apart, the lines between them stayed straight: the
     // person, "đường dẫn không cong ... ít điểm quá")
@@ -117,6 +136,7 @@ window.AopFitGrid = (() => {
         for (let j = r0 * fr; j <= r1 * fr; j++) for (let i = c0 * fc; i <= c1 * fc; i++) g.push(j * nc + i);
         group = g;
       }
+      G.us = subdiv(G.us, fc); G.vs = subdiv(G.vs, fr);
       pts = out; G.cols = nc - 1; G.rows = nr - 1; sel = -1; showDims();
     }
     async function load(n) {
@@ -124,7 +144,8 @@ window.AopFitGrid = (() => {
       const qs = n ? `?cols=${n[0]}&rows=${n[1]}` : '';
       G = await o.api('GET', `/templates/${o.templateId}/print-grid/${o.piece}${qs}`);
       if (!alive) return;
-      pts = G.points.map(p => p.slice()); hist = []; dirty = false; sel = -1; group = null; G.dims0 = [G.cols, G.rows];
+      pts = G.points.map(p => p.slice()); hist = newHist(); fut = []; undoBtns(); dirty = false; sel = -1; group = null; G.dims0 = [G.cols, G.rows];
+      G.us = G.us || even(G.cols); G.vs = G.vs || even(G.rows);
       showDims();
       const [im, pc] = await Promise.all([loadTemplate(G.kind), piece ? piece : loadPiece()]);
       if (!alive) return;
@@ -205,7 +226,7 @@ window.AopFitGrid = (() => {
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
       x0 = cx - w / 2; x1 = cx + w / 2; y0 = cy - h / 2; y1 = cy + h / 2;
       const out = [];
-      for (let j = 0; j <= G.rows; j++) for (let i = 0; i <= G.cols; i++) out.push([x0 + (x1 - x0) * i / G.cols, y0 + (y1 - y0) * j / G.rows]);
+      for (let j = 0; j <= G.rows; j++) for (let i = 0; i <= G.cols; i++) out.push([x0 + (x1 - x0) * G.us[i], y0 + (y1 - y0) * G.vs[j]]);
       return out;
     }
     function fitView() {
@@ -236,13 +257,13 @@ window.AopFitGrid = (() => {
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
       if (!G || !tpl) return;
       ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * ox, dpr * oy);
-      const tw = tpl.width / G.cols, th = tpl.height / G.rows, sc = tpl.width / G.crop[2];
+      const tw = tpl.width, th = tpl.height, U = G.us, V = G.vs;
       // with a sewn dart the lattice is laid evenly on the template sewn shut (printfile.lattice_open): each cell
       // takes its own square of the closed picture (a node in the notch used to fall onto the seam and the cells
       // round the apex drew a grey smear of it)
       const SH = (u, v) => [u, v];
       for (let j = 0; j < G.rows; j++) for (let i = 0; i < G.cols; i++) {
-        const s00 = SH(i * tw, j * th), s10 = SH((i + 1) * tw, j * th), s11 = SH((i + 1) * tw, (j + 1) * th), s01 = SH(i * tw, (j + 1) * th);
+        const s00 = SH(U[i] * tw, V[j] * th), s10 = SH(U[i + 1] * tw, V[j] * th), s11 = SH(U[i + 1] * tw, V[j + 1] * th), s01 = SH(U[i] * tw, V[j + 1] * th);
         const d00 = pts[idx(i, j)], d10 = pts[idx(i + 1, j)], d11 = pts[idx(i + 1, j + 1)], d01 = pts[idx(i, j + 1)];
         tri(s00, s10, s11, d00, d10, d11); tri(s00, s11, s01, d00, d11, d01);
       }
@@ -341,10 +362,11 @@ window.AopFitGrid = (() => {
     function setMode(m) {
       mode = m; sel = -1; group = null; q('m-xf').classList.toggle('on', m === 'xf'); q('m-warp').classList.toggle('on', m === 'warp');
       q('radl').style.display = m === 'warp' ? '' : 'none';
-      q('hint').title = ((m === 'xf'
+      const tip = ((m === 'xf'
         ? 'Biến đổi: kéo trong khung cam = dời template · ô vuông góc = co giãn giữ tỉ lệ (Shift: tự do, Alt: quanh tâm) · ô vuông cạnh = giãn một chiều · nút tròn = xoay (Shift: 15°) · mũi tên: dời 1 px (Shift: 10)'
         : 'Uốn lưới: kéo điểm = uốn (Shift: chỉ một điểm) · bấm một điểm rồi kéo nút tròn cam = xoáy · kéo chỗ trống = khoanh một nhóm điểm (Shift/⌘: thêm) · ⌘/Ctrl + bấm điểm = thêm/bỏ điểm khỏi nhóm, rồi kéo khung cam của nhóm để dời / co giãn / xoay cả nhóm, các điểm quanh nhóm đi theo mượt (Vùng kéo) · L: nhóm thẳng hàng · C: uốn mượt · Esc: bỏ chọn') +
-        ' · lăn chuột: phóng to · Space + kéo / chuột giữa: di chuyển khung nhìn · Ctrl+Z: hoàn tác').split(' · ').join('\n');
+        ' · bấm đúp lên một cạnh lưới: thêm cột / hàng đi qua chỗ đó · bấm đúp lên một điểm: xoá cột / hàng của nó · lăn chuột: phóng to · Space + kéo / chuột giữa: di chuyển khung nhìn · Ctrl+Z: hoàn tác').split(' · ').join('\n');
+      q('hint').dataset.tip = tip; q('hint').setAttribute('aria-label', tip);
       draw();
     }
     const toPhoto = ev => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left - ox) / k, (ev.clientY - r.top - oy) / k]; };
@@ -497,7 +519,12 @@ window.AopFitGrid = (() => {
       if (!space) { space = true; if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); if (!drag) cv.style.cursor = 'grab'; }
     }, true);
     on(window, 'blur', () => { space = false; });
-    on(window, 'keydown', ev => { if ((ev.ctrlKey || ev.metaKey) && ev.key === 'z' && host.isConnected) { ev.preventDefault(); undo(); } });
+    on(window, 'keydown', ev => {
+      if (!(ev.ctrlKey || ev.metaKey) || !host.isConnected || typing()) return;
+      const kk = ev.key.toLowerCase();
+      if (kk === 'z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); }
+      else if (kk === 'y') { ev.preventDefault(); redo(); }
+    });
     on(window, 'keydown', ev => {
       if (!host.isConnected || !G || typing() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key === 'Escape') { group = null; sel = -1; draw(); return; }
@@ -673,26 +700,132 @@ window.AopFitGrid = (() => {
     ['bR', 'sR', 'bC', 'sC', 'tR', 'tC', 'dm'].forEach(k2 => { q(k2).oninput = bendApply; q(k2).ondblclick = () => { q(k2).value = 0; bendApply(); }; });
     q('bendok').onclick = () => { bendDone(); bendWho(); };
     q('bendbtn').onclick = bendToggle;
-    function undo() {
-      if (!hist.length) return; bendDone(); pts = hist.pop();
-      if (pts.dims && (pts.dims[0] !== G.cols || pts.dims[1] !== G.rows)) { [G.cols, G.rows] = pts.dims; group = null; sel = -1; showDims(); }
-      dirty = true; say('chưa lưu'); draw();
+    // insert / remove a lattice line (like the seam graph's points): double-click a cell edge = a new column (an
+    // edge along a row) or row (an edge along a column) through that spot, its nodes on the edges it crosses so
+    // the lines stay joined to the nodes round them; double-click a node = remove its column or row
+    function edgeAt(mx, my) {  // the lattice edge nearest the screen point (within 8 px): {dir: 'c'|'r', i, j, t}
+      let best = null, bd = 8 * 8;
+      const S = p => [p[0] * k + ox, p[1] * k + oy];
+      const test = (a, b, info) => {
+        const [ax, ay] = S(a), [bx, by] = S(b), vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy || 1;
+        const t = Math.max(0, Math.min(1, ((mx - ax) * vx + (my - ay) * vy) / l2)), dx = ax + vx * t - mx, dy = ay + vy * t - my, d = dx * dx + dy * dy;
+        if (d < bd && t > 0.08 && t < 0.92) { bd = d; best = {...info, t}; }
+      };
+      for (let j = 0; j <= G.rows; j++) for (let i = 0; i <= G.cols; i++) {
+        if (i < G.cols) test(pts[idx(i, j)], pts[idx(i + 1, j)], {dir: 'c', i, j});
+        if (j < G.rows) test(pts[idx(i, j)], pts[idx(i, j + 1)], {dir: 'r', i, j});
+      }
+      return best;
     }
-    q('undo').onclick = undo;
+    const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    function relattice(fn, note) {  // one undo step that may change the lattice
+      bendDone(); hist.push(tagged()); if (hist.length > 60) hist.shift();
+      fn(); group = null; sel = -1; hidePop(); showDims(); dirty = true; say(note); draw();
+    }
+    function insertLine(e) {
+      if (e.dir === 'c') {
+        if (G.cols >= LATTICE_MAX) return say(`tối đa ${LATTICE_MAX} cột`);
+        relattice(() => {
+          const C = G.cols + 1, out = [];
+          for (let j = 0; j <= G.rows; j++) { const row = pts.slice(j * C, (j + 1) * C); row.splice(e.i + 1, 0, lerp(row[e.i], row[e.i + 1], e.t)); out.push(...row); }
+          G.us.splice(e.i + 1, 0, G.us[e.i] + (G.us[e.i + 1] - G.us[e.i]) * e.t); pts = out; G.cols++;
+        }, `đã thêm cột (${G.cols + 1} cột, chưa lưu)`);
+      } else {
+        if (G.rows >= LATTICE_MAX) return say(`tối đa ${LATTICE_MAX} hàng`);
+        relattice(() => {
+          const C = G.cols + 1, row = [];
+          for (let i = 0; i < C; i++) row.push(lerp(pts[idx(i, e.j)], pts[idx(i, e.j + 1)], e.t));
+          pts.splice((e.j + 1) * C, 0, ...row);
+          G.vs.splice(e.j + 1, 0, G.vs[e.j] + (G.vs[e.j + 1] - G.vs[e.j]) * e.t); G.rows++;
+        }, `đã thêm hàng (${G.rows + 1} hàng, chưa lưu)`);
+      }
+    }
+    function removeLine(dir, n) {
+      if (dir === 'c') relattice(() => {
+        const C = G.cols + 1; pts = pts.filter((_, m) => m % C !== n); G.us.splice(n, 1); G.cols--;
+      }, `đã xoá cột (${G.cols - 1} cột, chưa lưu)`);
+      else relattice(() => {
+        pts.splice(n * (G.cols + 1), G.cols + 1); G.vs.splice(n, 1); G.rows--;
+      }, `đã xoá hàng (${G.rows - 1} hàng, chưa lưu)`);
+    }
+    function hidePop() { q('pop').hidden = true; }
+    on(cv, 'dblclick', ev => {
+      if (!G) return;
+      ev.preventDefault();
+      drag = null;
+      // the two clicks before it pushed undo steps that changed nothing: drop them
+      const same = a => !a.dims && a.length === pts.length && a.every((p, n) => p[0] === pts[n][0] && p[1] === pts[n][1]);
+      while (hist.length && same(hist[hist.length - 1])) hist.pop();
+      undoBtns();
+      const r = cv.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+      let best = -1, bd = 10 * 10;
+      pts.forEach((p, n) => { const dx = p[0] * k + ox - mx, dy = p[1] * k + oy - my, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = n; } });
+      if (best >= 0) {  // a node: a small menu, its column / its row (an outer one stays: it is the template's edge)
+        const i = best % (G.cols + 1), j = Math.floor(best / (G.cols + 1)), pop = q('pop');
+        const okC = i > 0 && i < G.cols, okR = j > 0 && j < G.rows;
+        if (!okC && !okR) return say('điểm ở góc / mép ngoài: không xoá được');
+        q('delC').disabled = !okC; q('delR').disabled = !okR;
+        q('delC').title = okC ? `Xoá cột ${i}` : 'Cột mép ngoài: không xoá được'; q('delR').title = okR ? `Xoá hàng ${j}` : 'Hàng mép ngoài: không xoá được';
+        q('delC').onclick = () => removeLine('c', i); q('delR').onclick = () => removeLine('r', j);
+        pop.hidden = false; pop.style.left = `${Math.min(mx + 10, r.width - 170)}px`; pop.style.top = `${Math.min(my + 10, r.height - 40)}px`;
+        sel = best; draw(); return;
+      }
+      const e = edgeAt(mx, my);
+      if (e) insertLine(e);
+    });
+    on(cv, 'pointerdown', () => hidePop());
+    on(window, 'keydown', ev => { if (ev.key === 'Escape') hidePop(); });
+    function step(from, to) {  // one snapshot from `from` back into the lattice, the current one onto `to`
+      if (!from.length) return; bendDone(); Array.prototype.push.call(to, tagged()); pts = from.pop();
+      if (pts.dims && (pts.dims[0] !== G.cols || pts.dims[1] !== G.rows)) { [G.cols, G.rows] = pts.dims; group = null; sel = -1; showDims(); }
+      if (pts.us) { G.us = pts.us; G.vs = pts.vs; }
+      hidePop();
+      dirty = true; say('chưa lưu'); draw(); undoBtns();
+    }
+    function undo() { step(hist, fut); }
+    function redo() { step(fut, hist); }
+    function undoBtns() { q('undo').disabled = !hist.length; q('redo').disabled = !fut.length; }
+    q('undo').onclick = undo; q('redo').onclick = redo;
     q('m-xf').onclick = () => setMode('xf'); q('m-warp').onclick = () => setMode('warp');
     setMode('xf');
     q('op').oninput = draw; q('edge').onchange = draw;
     q('layer').onchange = async () => { if (q('layer').value === 'ref') await loadRef(); draw(); };
-    q('auto').onclick = () => { if (!G) return; hist.push(tagged()); [G.cols, G.rows] = G.dims0; group = null; sel = -1; showDims(); pts = G.auto.map(p => p.slice()); dirty = true; say('máy tự ghép (chưa lưu)'); draw(); };
+    q('auto').onclick = () => { if (!G) return; hist.push(tagged()); [G.cols, G.rows] = G.dims0; G.us = even(G.cols); G.vs = even(G.rows); group = null; sel = -1; showDims(); pts = G.auto.map(p => p.slice()); dirty = true; say('máy tự ghép (chưa lưu)'); draw(); };
     q('flat').onclick = () => { if (!G) return; hist.push(pts.map(p => p.slice())); pts = flatGrid(); dirty = true; say('lưới phẳng (chưa lưu)'); draw(); };
-    q('n').onchange = () => {
-      if (dirty && !confirm('Đổi số ô sẽ bỏ các chỉnh chưa lưu. Tiếp tục?')) { q('n').value = `${G.cols}x${G.rows}`; return; }
-      load(q('n').value.split('x').map(Number)).catch(e => say(e.message));
-    };
+    function setDims(n) {
+      q('nMenu').hidden = true;
+      if (!n) { ['nc', 'nr'].forEach(k2 => { const v = +q(k2).value; q(k2).classList.toggle('bad', !(Number.isInteger(v) && v >= 1 && v <= 80)); }); say('số cột, số hàng: 1–80'); return; }
+      if (n[0] === G.cols && n[1] === G.rows) return showDims();
+      if (dirty && !confirm('Đổi số ô sẽ bỏ các chỉnh chưa lưu. Tiếp tục?')) return showDims();
+      load(n).catch(e => say(e.message));
+    }
+    // two boxes, typed one at a time: applied on Enter, or once the focus leaves both (tabbing from cols to rows
+    // does not reload the grid half-typed)
+    ['nc', 'nr'].forEach(k2 => {
+      const inp = q(k2);
+      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); setDims(typedDims()); inp.blur(); }
+        else if (e.key === 'Escape') { showDims(); q('nMenu').hidden = true; inp.blur(); } };
+      inp.onfocus = () => inp.select();
+    });
+    q('nc').closest('.fg-dims').addEventListener('focusout', e => {
+      if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return;
+      if (G && (+q('nc').value !== G.cols || +q('nr').value !== G.rows)) setDims(typedDims());
+    });
+    function openDims() {
+      const m = q('nMenu');
+      m.innerHTML = DIMS.map(([c, r]) => `<li data-v="${c}x${r}" class="${c === G.cols && r === G.rows ? 'on' : ''}">${dimTxt(c, r)}</li>`).join('');
+      m.hidden = false;
+    }
+    q('nList').onmousedown = e => { e.preventDefault(); if (q('nMenu').hidden) openDims(); else q('nMenu').hidden = true; };
+    q('nMenu').onmousedown = e => { const li = e.target.closest('li'); if (!li) return; e.preventDefault(); setDims(parseDims(li.dataset.v)); };
+    const dimsAway = e => { if (!host.isConnected) return document.removeEventListener('mousedown', dimsAway);
+      if (!e.target.closest('.fg-dims')) q('nMenu').hidden = true; };
+    document.addEventListener('mousedown', dimsAway);
     q('save').onclick = async () => {
       say('đang lưu…');
       try {
-        await o.api('PUT', `/templates/${o.templateId}/print-grid/${o.piece}`, {cols: G.cols, rows: G.rows, points: pts});
+        await o.api('PUT', `/templates/${o.templateId}/print-grid/${o.piece}`, {cols: G.cols, rows: G.rows, points: pts,
+          us: isEven(G.us) ? null : G.us, vs: isEven(G.vs) ? null : G.vs});
         await o.api('POST', `/templates/${o.templateId}/publish`, {note: `ghép template ${o.piece}`});  // all mockups / runs use it
         G.saved = true; dirty = false; say('đã lưu'); o.onSaved && o.onSaved();
       } catch (e) { say(e.message); }
