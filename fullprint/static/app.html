@@ -85,8 +85,9 @@
   figcaption { font-size: var(--fs-sm); color: var(--dim); margin-bottom: 6px; display: flex; justify-content: space-between; gap: 8px; }
   .links a { margin-right: 12px; }
   /* list page: the same bar as the editor's top bar, cards on the same panel colour */
+  .refwrap > summary { cursor: pointer; padding: 6px 0; color: var(--txt-2); } .refwrap[open] > summary { color: var(--txt); }
   #listPage .topnav { margin-left: auto; display: flex; gap: 18px; } #listPage .topnav a { white-space: nowrap; }
-  #pg > p.note:first-child { padding-right: 250px; }  /* room for the step's score pill (top right) */
+  #pg > div > p.note:first-child, #pg > p.note:first-child { padding-right: 250px; }  /* room for the step's score pill (top right) */
   #listPage header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-height: 52px; padding: 10px 24px;
     background: var(--bar); border-bottom: 1px solid var(--line); }
   #listPage h1 { font-size: var(--fs-lg); margin: 0; }
@@ -235,6 +236,7 @@
   .w4wrap[data-view="mock"] #w4orig, .w4wrap[data-view="orig"] .w4mock { visibility: hidden; }
   .w4cut { position: absolute; top: 0; bottom: 0; width: 0; display: none; }
   .w4wrap[data-view="cmp"] .w4cut { display: block; }
+  .w4wrap[data-view="mock"][data-wait] #w4orig { visibility: visible; opacity: .45; }  /* the photo while the first mockup draws */
   .w4cut::before { content: ''; position: absolute; top: 0; bottom: 0; left: -12px; width: 24px; cursor: ew-resize; }
   .w4cut i { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #fff; box-shadow: 0 0 6px #000a; pointer-events: none; }
   .w4msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--txt-2); pointer-events: none; }
@@ -245,7 +247,12 @@
   #rulesPage header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; } #rulesPage header a, #rulesPage h2 { white-space: nowrap; }
   #rulesPage header .small { flex-basis: 100%; } #rulesPage h2 { margin: 0; font-size: 18px; }
   .rl table { width: 100%; border-collapse: collapse; } .rl td, .rl th { border-bottom: 1px solid #333; padding: 6px; vertical-align: top; text-align: left; }
-  .rl textarea { width: 100%; font-size: 12px; box-sizing: border-box; } .rl tr.off textarea { opacity: .5; }
+  .rl textarea { width: 100%; font: inherit; font-size: 13px; line-height: 1.45; box-sizing: border-box; resize: none; overflow: hidden;
+    background: transparent; border: 1px solid transparent; border-radius: var(--r-1); color: var(--txt); padding: 3px 5px; }
+  .rl textarea:hover { border-color: var(--line-2); } .rl textarea:focus { background: var(--field); border-color: var(--acc); outline: none; }
+  .rl tr.new textarea { background: var(--field); border-color: var(--line-2); }
+  .rl tr.off textarea { opacity: .5; } .rl tr:not(.dirty) [data-act="save"] { display: none; }
+  .rl [data-act="del"] { opacity: .5; } .rl tr:hover [data-act="del"] { opacity: 1; }
   .rl .meta { font-size: 11px; opacity: .7; white-space: nowrap; }
   #setupPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 1100px; }
   #setupPage header { display: flex; gap: 12px; align-items: center; } #setupPage h2 { margin: 0; font-size: 18px; }
@@ -492,8 +499,8 @@ async function showRules(openPart) {
       <table><thead><tr><th style="width:44px">Bật</th><th>Câu dặn AI vẽ ảnh (tiếng Anh, ngắn)</th><th style="width:28%">Ghi chú: lỗi gặp ở đâu</th><th style="width:120px"></th></tr></thead><tbody>
       ${rows.map(r => `<tr data-id="${r.id}" class="${r.on === false ? 'off' : ''}">
         <td><input type="checkbox" data-k="on" ${r.on === false ? '' : 'checked'}></td>
-        <td><textarea rows="3" data-k="text">${esc(r.text)}</textarea></td>
-        <td><textarea rows="3" data-k="note">${esc(r.note)}</textarea><div class="meta">${esc(r.source || '')} · ${when(r.updated)}</div></td>
+        <td><textarea rows="1" data-k="text">${esc(r.text)}</textarea></td>
+        <td><textarea rows="1" data-k="note">${esc(r.note)}</textarea><div class="meta">${esc(r.source || '')} · ${when(r.updated)}</div></td>
         <td><button data-act="save">Lưu</button> <button data-act="del" title="Xoá dòng">🗑</button> <span class="small" data-msg></span></td></tr>`).join('')}
       <tr class="new"><td></td><td><textarea rows="2" data-k="text" placeholder="Thêm quy tắc mới…"></textarea></td>
         <td><textarea rows="2" data-k="note" placeholder="Lỗi đã gặp (mẫu nào, sai gì)"></textarea></td>
@@ -504,6 +511,10 @@ async function showRules(openPart) {
   pg.innerHTML = `<header><a href="#/">← Danh sách mẫu</a><h2>Quy tắc prompt</h2>
     <span class="small">Mỗi dòng là một lỗi AI vẽ ảnh từng mắc và câu dặn để tránh lỗi đó. Dòng đang bật sẽ được gửi kèm ở lần tạo ảnh sau, cho mọi mẫu. Agent cũng tự thêm dòng sau khi soát ảnh.</span></header>
     ${D.parts.map(sec).join('')}`;
+  // a rule reads as text: each box as tall as its text, "Lưu" only once the row has changed
+  const grow = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+  pg.querySelectorAll('.rl textarea').forEach(t => { grow(t);
+    t.addEventListener('input', () => { grow(t); t.closest('tr').classList.add('dirty'); }); });
   pg.querySelectorAll('section[data-part]').forEach(secEl => secEl.addEventListener('click', async e => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
     const tr = b.closest('tr'), msg = tr.querySelector('[data-msg]'), part = secEl.dataset.part;
@@ -750,6 +761,9 @@ document.addEventListener('keydown', e => { if (e.key === 'k' && !$('detailPage'
   && !document.querySelector('.mkbox') && !e.metaKey && !e.ctrlKey) { chatShown(true); chatCircle().catch(err => alert(err.message)); } });
 
 // the agent run of one template, in the detail page's footer: start it, follow its steps / pieces
+// the server's run errors are English (logs, tests); the page says the usual ones in Vietnamese
+const errVI = e => /server restarted/.test(e) ? 'bị ngắt vì máy chủ khởi động lại, bấm chạy lại'
+  : /usage_limit|rate.?limit|429/i.test(e) ? 'AI hết hạn mức, chờ rồi chạy lại' : e;
 async function agentFoot(id) {
   const box = $('agentBox'); if (!box) return;
   let s = {status: 'none'};
@@ -759,7 +773,7 @@ async function agentFoot(id) {
   const steps = (s.steps || []).map(x => `${AGENT_STEP_VI[x.step] || x.step} ${icon(x.status)}${x.pieces ? ' (' + Object.entries(x.pieces).map(([p, v]) => `${p}${icon(v.status)}`).join(' ') + ')' : ''}`).join(' · ');
   box.innerHTML = s.status === 'running' ? `🤖 Agent đang chạy: ${steps}`
     : `<a href="#" id="agentGo" title="Agent (Claude CLI / Codex CLI, chọn ở Cài đặt) làm 3 bước theo skill">🤖 Agent làm 3 bước</a>`
-      + (s.status !== 'none' ? ` · lần trước: ${s.status === 'done' ? 'xong' : 'lỗi'} ${steps}${s.error ? ' — ' + s.error.slice(0, 120) : ''}` : '');
+      + (s.status !== 'none' ? ` · lần trước: ${s.status === 'done' ? 'xong' : 'lỗi'} ${steps}${s.error ? ' — ' + escH(errVI(s.error)).slice(0, 140) : ''}` : '');
   const go = $('agentGo');
   if (go) go.onclick = async e => { e.preventDefault();
     if (!confirm('Agent (chọn ở Cài đặt) làm lại 3 bước của mẫu này theo skill: ảnh trắng, tách mảnh, ghép lưới từng mảnh. Chạy?')) return;
@@ -1105,7 +1119,7 @@ function ws4(el, id) {
   const setView = v => { V.view = v; wrap.dataset.view = v; el.querySelectorAll('#w4view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
     mbox.style.clipPath = v === 'cmp' ? `inset(0 0 0 ${V.cut * 100}%)` : ''; cutEl.style.left = V.cut * 100 + '%'; };
   el.querySelectorAll('#w4view button').forEach(b => b.onclick = () => setView(b.dataset.v));
-  setView(V.view);
+  setView(V.view); wrap.dataset.wait = '';
   blobUrl(`/templates/${id}/files/original?max=1600`).then(u => orig.src = u).catch(() => {});
   // drag: the split line in compare view, else pan
   let drag = null;
@@ -1140,7 +1154,7 @@ function ws4(el, id) {
   return {
     side: $('w4side'), say,
     mode(m, onChange) { el.querySelectorAll('#w4mode button').forEach(b => { b.classList.toggle('on', b.dataset.m === m); b.onclick = () => onChange(b.dataset.m); }); },
-    mock(blob, note) { const u = URL.createObjectURL(blob); if (url) URL.revokeObjectURL(url); url = u; live.src = u; $('dlMock').disabled = false; say(note || ''); },
+    mock(blob, note) { const u = URL.createObjectURL(blob); if (url) URL.revokeObjectURL(url); url = u; live.src = u; delete wrap.dataset.wait; $('dlMock').disabled = false; say(note || ''); },
     fail(s) { $('w4msg').textContent = s; $('w4msg').hidden = false; },
   };
 }
@@ -1174,7 +1188,7 @@ document.addEventListener('click', e => {
   lightbox(im.dataset.full || im.src, cap, im.classList.contains('checker') || !!im.closest('.checker'));
 });
 
-// step 1: the numbered reference picture - what is sent to the image model (white photo + the cut template + the
+// step 3 (folded under the grid): the numbered reference picture - what is sent to the image model (white photo + the cut template + the
 // prompt) and what it drew; step 3's agent reads its labels (fullprint/gridref.py)
 async function gridRefBox(r, el) {
   const box = document.createElement('section'); box.className = 'panel stack'; box.style.marginTop = '14px';
@@ -1306,7 +1320,6 @@ const VIEW = {
     const g = document.createElement('img'); w.appendChild(g); if (urls.garment) g.src = urls.garment;
     prevBox(prev, 'Lớp áo (đã tách nền)', w);
     scoreBox(r, 'white', el);
-    gridRefBox(r, el);
   },
   async split(r, el, prev) {
     // the editor shows the pieces as layers on its left (eye, download, + new piece); this page keeps the previews
@@ -1347,14 +1360,15 @@ const VIEW = {
     catch (e) { el.innerHTML = `<p class="note err-note">Chưa có template in: ${e.message}</p>`; return; }
     const kind = info.kind, order = Object.keys(info.crops), F = FT[r.id] = FT[r.id] || {};
     if (!F.sel || !info.crops[F.sel]) F.sel = order[0];
-    el.innerHTML = `<p class="note">Template của mockup này: <b>${info.spec.name || kind}</b> (cố định). Mỗi mảnh: nền là mảnh template,
-      phía trên là mảnh mockup (trong suốt) — kéo các điểm lưới cho đường may / lưới số của template nằm đúng trên mảnh, rồi bấm <b>Lưu lưới</b>.
-      Máy đã đặt sẵn lưới; lưu xong mọi design của template này (bước 4) áp đúng theo lưới.</p>
+    el.innerHTML = `<p class="note">Template: <b>${info.spec.name || kind}</b>. Máy đã đặt sẵn lưới cho từng mảnh. Muốn chỉnh thì kéo điểm lưới
+      cho đường may của template (nét đứt xanh) nằm đúng mép mảnh, rồi bấm <b>Lưu lưới</b>. Lưới đã lưu dùng cho mọi design ở bước 4.</p>
       <div class="tbar"><div class="pchips" id="fchips">${order.map(p => `<button data-p="${p}">${PIECE_VI[p] || p}</button>`).join('')}</div></div>
-      <div class="panel" id="fwarp" style="height:calc(100vh - 210px);min-height:480px"></div>`;
+      <div class="panel" id="fwarp" style="height:calc(100vh - 210px);min-height:480px;overflow:hidden"></div>
+      <details id="fref" class="refwrap"><summary>Ảnh lưới tham chiếu <span class="small">AI vẽ người mặc áo in ô số; agent đọc nhãn trên ảnh này để chỉnh lưới</span></summary></details>`;
+    gridRefBox(r, $('fref'));
     // the playground takes all the height left below it (whatever sits above: the note, the piece chips)
     const fitH = () => { const w = $('fwarp'); if (!w) return window.removeEventListener('resize', fitH);
-      w.style.height = Math.max(480, innerHeight - w.getBoundingClientRect().top - 12) + 'px'; };
+      w.style.height = Math.max(480, innerHeight - w.getBoundingClientRect().top - 50) + 'px'; };  // 50: the reference line below
     window.addEventListener('resize', fitH); requestAnimationFrame(fitH);
     const fsc = await scoreBox(r, 'fit', el, {after: el.querySelector('p.note'), onScores: s => {
       el.querySelectorAll('#fchips [data-p]').forEach(b => { const v = (s.pieces || {})[b.dataset.p];
