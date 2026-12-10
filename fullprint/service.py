@@ -952,7 +952,9 @@ class Service:
                     if printfile._base(layer.piece) in printfile.DART_PIECES else {}
                 gd = printfile.dart_box(dpart.get("polygon"), crops[layer.piece]) if dpart else None
                 st = draw._memo("grid", [g.model_dump_json(), json.dumps(layer.mesh.model_dump(mode="json")), "shut1"],
-                                lambda layer=layer, g=g, gd=gd: self._spaced(g.us, g.vs, printfile.grid_map,
+                                lambda layer=layer, g=g, gd=gd: printfile.tri_map(
+                                    g.points, g.st, g.tris, layer.mesh, grid=max(48, 3 * max(g.cols, g.rows)), dart=gd)
+                                if g.tris else self._spaced(g.us, g.vs, printfile.grid_map,
                                     np.asarray(g.points), g.cols, g.rows, layer.mesh,
                                     grid=max(48, 3 * max(g.cols, g.rows)), dart=gd))
                 maps[layer.piece] = (st * (w, h) + (x, y)) / (W, H)
@@ -1059,11 +1061,84 @@ class Service:
             d = printfile.dart_of((spec["pieces"].get(side or piece) or {}).get("polygon") or [])
             if d is not None:
                 dart = {k: np.asarray(d[k], float).round(2).tolist() for k in ("apex", "a", "b")}
+        tri = {"points": [list(p) for p in g.points], "st": [list(p) for p in g.st], "tris": [list(x) for x in g.tris]} \
+            if saved and g.tris else None
+        if tri:  # the checks and agent tools read the triangles sampled on the lattice; the editor reads `tri`
+            pts = printfile.tri_lattice(g.points, g.st, g.tris, cols, rows).round(2).tolist()
+        else:
+            pts = [list(p) for p in g.points] if saved else auto.round(2).tolist()
         return {"kind": kind, "name": spec.get("name") or printfile.KIND_NAMES.get(kind, kind), "piece": piece,
-                "canvas": spec["canvas"], "crop": crops[piece], "cols": cols, "rows": rows,
-                "points": [list(p) for p in g.points] if saved else auto.round(2).tolist(),
+                "canvas": spec["canvas"], "crop": crops[piece], "cols": cols, "rows": rows, "tri": tri,
+                "piece_mesh": self._piece_tri_mesh(layer),
+                "points": pts,
                 "auto": auto.round(2).tolist(), "saved": saved, "dart": dart,
                 "us": g.us if saved else None, "vs": g.vs if saved else None}
+
+    PIECE_MESH_ACROSS = 12  # the step 3 editor's triangle mode: about this many triangles across the piece
+
+    @classmethod
+    def _piece_tri_mesh(cls, layer) -> dict | None:
+        """The editor's triangle mode starts from a mesh fitted to the piece's outline, built as step 2's piece
+        meshes are (geometry.build_mesh: the outline sampled, a hexagonal grid inside, Delaunay) but coarser, so
+        each point is worth dragging (the editor then adds points where the grid bends): {points (photo px), tris}.
+        None: the piece has no triangle mesh outline."""
+        m = layer.mesh
+        if getattr(m, "kind", None) != "tri" or len(m.boundary) < 3:
+            return None
+        poly = m.base_verts()[m.boundary]
+        dens = float(np.clip(np.ptp(poly, 0).max() / cls.PIECE_MESH_ACROSS, 8, 400))
+        # build_mesh keeps every outline vertex: the piece outline has one every few px, which crowded the edge
+        # with points and fanned thin triangles out of them - simplified first (the corners stay)
+        simp = cv2.approxPolyDP(poly.astype(np.float32).reshape(-1, 1, 2), max(1.5, dens * 0.08), True).reshape(-1, 2)
+        if len(simp) >= 3:
+            poly = simp.astype(np.float64)
+        try:
+            tm = geometry.build_mesh(poly, dens, 1.0)
+        except Exception:  # noqa: BLE001 - the editor falls back to triangles over the template box
+            return None
+        # a ring of points one side out round the piece: the template's seam lies on or just past the piece's
+        # edge, and with the mesh stopping at the edge the checks read it extrapolated (8-9 px off on F)
+        out = cls._offset_ring(poly, dens * cls.PIECE_MESH_RIM, dens)
+        if out is None:
+            return {"points": [list(p) for p in tm.base], "tris": [list(t) for t in tm.triangles]}
+        from scipy.spatial import Delaunay
+        pts = np.vstack([np.asarray(tm.base, np.float64), out])
+        tri = Delaunay(pts).simplices
+        contour = out.astype(np.float32).reshape(-1, 1, 2)
+        cent = pts[tri].mean(1)
+        keep = np.array([cv2.pointPolygonTest(contour, (float(x), float(y)), False) >= 0 for x, y in cent])
+        tri = tri[keep]
+        a, b, c = pts[tri[:, 0]], pts[tri[:, 1]], pts[tri[:, 2]]
+        area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+        tri = tri[np.abs(area) > 1e-6]
+        area = area[np.abs(area) > 1e-6]
+        tri = np.where((area < 0)[:, None], tri[:, [0, 2, 1]], tri)  # one orientation
+        return {"points": np.round(pts, 2).tolist(), "tris": tri.tolist(), "outline": np.round(poly, 2).tolist()}
+
+    PIECE_MESH_RIM = 1.0  # the ring round the piece, in mesh sides
+
+    @staticmethod
+    def _offset_ring(poly, dist: float, step: float):
+        """The outline `poly` grown by `dist` px, resampled every `step` px; None if it does not come out whole."""
+        poly = np.asarray(poly, np.float64)
+        x0, y0 = poly.min(0) - dist - 4
+        w, h = (np.ptp(poly, 0) + 2 * dist + 8).astype(int) + 1
+        m = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(m, [np.round(poly - (x0, y0)).astype(np.int32)], 1)
+        r = max(1, int(round(dist)))
+        m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        if not cs:
+            return None
+        c = max(cs, key=cv2.contourArea).reshape(-1, 2).astype(np.float64) + (x0, y0)
+        ring = geometry.densify(cv2.approxPolyDP(c.astype(np.float32).reshape(-1, 1, 2), max(1.5, step * 0.08),
+                                                 True).reshape(-1, 2).astype(np.float64), step)
+        keep = np.ones(len(ring), bool)
+        for i in range(1, len(ring)):
+            if np.linalg.norm(ring[i] - ring[i - 1]) < step * 0.25:
+                keep[i] = False
+        ring = ring[keep]
+        return ring if len(ring) >= 3 else None
 
     @staticmethod
     def _spaced(us, vs, fn, *a, **kw):
@@ -1082,9 +1157,15 @@ class Service:
             kind = t.printKind or printfile.guess_kind(pieces)
             from fullprint.template import PrintGrid
             fr = {k: [float(v) for v in body[k]] for k in ("us", "vs") if body.get(k) is not None}
+            tri = body.get("tri") or ({"points": body.get("points"), "st": body.get("st"), "tris": body["tris"]}
+                                      if body.get("tris") else None)
+            pts = (tri or body).get("points") or []
+            if tri:  # triangle mode
+                fr = {"st": [(float(p[0]), float(p[1])) for p in tri.get("st") or []],
+                      "tris": [tuple(int(i) for i in x) for x in tri["tris"]]}
             try:
                 layer.printGrid = PrintGrid(kind=kind, cols=int(body.get("cols") or 0), rows=int(body.get("rows") or 0),
-                                            points=[(float(p[0]), float(p[1])) for p in body.get("points") or []], **fr)
+                                            points=[(float(p[0]), float(p[1])) for p in pts], **fr)
             except ValueError as exc:
                 raise AopError(str(exc)) from None
             return {"piece": piece, "saved": True}
@@ -1659,7 +1740,7 @@ class Service:
         prev = self.print_grid(template_id, piece)
         f = self._grid_history(template_id, piece)
         hist = json.loads(f.read_text()) if f.is_file() else []
-        hist.append({k: prev.get(k) for k in ("cols", "rows", "points", "saved", "us", "vs")})
+        hist.append({k: prev.get(k) for k in ("cols", "rows", "points", "saved", "us", "vs", "tri")})
         f.write_text(json.dumps(hist[-30:]))
         self.set_print_grid(template_id, piece, {"cols": cols, "rows": rows, "us": us, "vs": vs,
                                                  "points": np.asarray(points, float).round(2).tolist()})

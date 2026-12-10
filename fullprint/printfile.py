@@ -1044,6 +1044,29 @@ def lattice_open(st: np.ndarray, dart: dict | None, inverse: bool = True) -> np.
     return dart_close(st.reshape(-1, 2) * wh, d, inverse=inverse).reshape(st.shape) / wh
 
 
+def tri_map(points, st, tris, mesh, grid: int = 48, dart: dict | None = None) -> np.ndarray:
+    """grid_map for a triangle-mode grid (PrintGrid.st / tris): each photo point of the piece's uv lattice -> the
+    triangle holding it -> its template fraction."""
+    uv, mt, photo = mesh.uvs(), mesh.tris(), mesh.verts()
+    g = np.linspace(0, 1, grid)
+    q = np.stack(np.meshgrid(g, g), -1).reshape(-1, 2)
+    px = piece_to_photo(uv, photo, mt, q)
+    T = np.asarray(tris, np.int64)
+    k, bary = _locate(np.asarray(points, np.float64), T, px)
+    out = (bary[..., None] * np.asarray(st, np.float64)[T[k]]).sum(1)
+    return lattice_open(out, dart).reshape(grid, grid, 2)
+
+
+def tri_lattice(points, st, tris, cols: int, rows: int) -> np.ndarray:
+    """A triangle-mode grid sampled at an even cols x rows lattice: ((cols + 1) * (rows + 1), 2) photo px, row by
+    row - what the lattice checks and tools read."""
+    s, t = np.meshgrid(np.linspace(0, 1, cols + 1), np.linspace(0, 1, rows + 1))
+    q = np.stack([s.ravel(), t.ravel()], 1)
+    T = np.asarray(tris, np.int64)
+    k, bary = _locate(np.asarray(st, np.float64), T, q)
+    return (bary[..., None] * np.asarray(points, np.float64)[T[k]]).sum(1)
+
+
 def grid_map(points: np.ndarray, cols: int, rows: int, mesh, grid: int = 48, dart: dict | None = None) -> np.ndarray:
     """A fit grid as a design map: (grid, grid, 2) template fractions (of the piece's box) of each point of the
     piece's uv lattice - uv -> photo (mesh) -> where the dragged grid lays the template there. `dart` (dart_box):

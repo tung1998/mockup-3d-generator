@@ -36,7 +36,7 @@ window.AopFitGrid = (() => {
     if (!styled) { const s = document.createElement('style'); s.textContent = css; document.head.appendChild(s); styled = true; }
     host.innerHTML = `<div class="fg">
       <div class="fg-bar"><b>${o.title || o.piece}</b>
-        <span class="fg-seg"><button data-k="m-xf" title="Biến đổi cả template: kéo trong khung để dời, kéo ô vuông ở góc để co giãn (giữ tỉ lệ; Shift: tự do; Alt: quanh tâm), kéo nút tròn để xoay (Shift: bước 15°) · phím T">✥ Biến đổi</button><button data-k="m-warp" title="Uốn lưới: kéo từng điểm, các điểm quanh nó đi theo (Vùng kéo; Shift: chỉ một điểm) · phím W">⌇ Uốn lưới</button></span>
+        <span class="fg-seg"><button data-k="k-lat" title="Lưới ô vuông: cột × hàng; bấm đúp lên cạnh để thêm cả cột / hàng">▦ Ô vuông</button><button data-k="k-tri" title="Lưới tam giác: thêm / xoá điểm ở bất kỳ đâu — bấm đúp trong một tam giác hoặc lên một cạnh để thêm điểm, bấm đúp lên điểm để xoá">◭ Tam giác</button></span>
         <label>Ô <span class="fg-dims"><input data-k="nc" type="number" min="1" max="80" title="Số cột (1–80), Enter để áp" aria-label="Số cột"><span class="x">×</span><input data-k="nr" type="number" min="1" max="80" title="Số hàng (1–80), Enter để áp" aria-label="Số hàng"><button type="button" data-k="nList" tabindex="-1" aria-label="Chọn số ô">▾</button><ul data-k="nMenu" hidden></ul></span></label>
         <label title="Lớp mảnh phủ mờ lên template để so: mảnh in đánh số = ảnh lưới tham chiếu (Codex) cắt theo mảnh — số trên đó phải trùng số của template">Lớp mảnh <select data-k="layer"><option value="off">Tắt</option><option value="white">Mảnh trắng</option><option value="ref">Mảnh in đánh số</option></select></label>
         <label title="Độ mờ của lớp mảnh">Độ hiện <input type="range" data-k="op" min="0" max="100" value="50"></label>
@@ -66,7 +66,8 @@ window.AopFitGrid = (() => {
     const say = m => q('msg').textContent = m;
     // the undo stack: every new edit pushes onto it and so drops what Ctrl+Shift+Z could redo
     const newHist = () => { const h = []; h.push = function (...a) { fut.length = 0; setTimeout(() => { if (typeof undoBtns === 'function') undoBtns(); }); return Array.prototype.push.apply(this, a); }; return h; };
-    let G = null, pts = [], tpl = null, shut = null, dartD = null, piece = null, edge = null, box = null, space = false, hist = newHist(), fut = [], dirty = false, k = 1, ox = 0, oy = 0, drag = null, queued = false, alive = true, mode = 'xf', sel = -1, selAng = -Math.PI / 2, group = null;
+    let TRI = null;  // triangle mode: {st: each point's template fraction, tris: [a, b, c] point indices}; null = lattice
+    let G = null, pts = [], tpl = null, shut = null, dartD = null, piece = null, edge = null, box = null, space = false, hist = newHist(), fut = [], dirty = false, k = 1, ox = 0, oy = 0, drag = null, queued = false, alive = true, mode = 'warp', sel = -1, selAng = -Math.PI / 2, group = null;
 
     const off = [];
     const on = (t, ev, fn, opt) => { t.addEventListener(ev, fn, opt); off.push(() => t.removeEventListener(ev, fn, opt)); };
@@ -104,7 +105,8 @@ window.AopFitGrid = (() => {
     // the lattice's column / row fractions on the template (0..1): even, until a line is inserted / removed
     const even = n => Array.from({length: n + 1}, (_, i) => i / n);
     const isEven = f => f.every((v, i) => Math.abs(v - i / (f.length - 1)) < 1e-6);
-    const tagged = () => Object.assign(pts.map(p => p.slice()), {dims: [G.cols, G.rows], us: G.us.slice(), vs: G.vs.slice()});  // an undo step that knows its lattice
+    const tagged = () => Object.assign(pts.map(p => p.slice()), {dims: [G.cols, G.rows], us: G.us.slice(), vs: G.vs.slice(),
+      tri: TRI ? {st: TRI.st.map(p => p.slice()), tris: TRI.tris.map(t => t.slice())} : null});  // an undo step that knows its lattice
     const subdiv = (f, k) => { if (k <= 1) return f; const o = [f[0]]; for (let i = 0; i < f.length - 1; i++) for (let m = 1; m <= k; m++) o.push(f[i] + (f[i + 1] - f[i]) * m / k); return o; };
     // checks.refine_lattice: every cell split fc x fr, the new nodes on Catmull-Rom curves through the old ones (a
     // bend / dome on a block of few cells only moved the nodes apart, the lines between them stayed straight: the
@@ -146,7 +148,9 @@ window.AopFitGrid = (() => {
       if (!alive) return;
       pts = G.points.map(p => p.slice()); hist = newHist(); fut = []; undoBtns(); dirty = false; sel = -1; group = null; G.dims0 = [G.cols, G.rows];
       G.us = G.us || even(G.cols); G.vs = G.vs || even(G.rows);
-      showDims();
+      TRI = G.tri ? {st: G.tri.st, tris: G.tri.tris} : null;
+      if (TRI) pts = G.tri.points.map(p => p.slice());
+      showDims(); kindUi();
       const [im, pc] = await Promise.all([loadTemplate(G.kind), piece ? piece : loadPiece()]);
       if (!alive) return;
       if (pc && pc !== piece) { edge = outline(pc); box = alphaBox(pc); }
@@ -226,6 +230,7 @@ window.AopFitGrid = (() => {
       const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
       x0 = cx - w / 2; x1 = cx + w / 2; y0 = cy - h / 2; y1 = cy + h / 2;
       const out = [];
+      if (TRI) return TRI.st.map(([u, v]) => [x0 + (x1 - x0) * u, y0 + (y1 - y0) * v]);
       for (let j = 0; j <= G.rows; j++) for (let i = 0; i <= G.cols; i++) out.push([x0 + (x1 - x0) * G.us[i], y0 + (y1 - y0) * G.vs[j]]);
       return out;
     }
@@ -262,7 +267,9 @@ window.AopFitGrid = (() => {
       // takes its own square of the closed picture (a node in the notch used to fall onto the seam and the cells
       // round the apex drew a grey smear of it)
       const SH = (u, v) => [u, v];
-      for (let j = 0; j < G.rows; j++) for (let i = 0; i < G.cols; i++) {
+      if (TRI) for (const [a, b, c] of TRI.tris) tri(SH(TRI.st[a][0] * tw, TRI.st[a][1] * th), SH(TRI.st[b][0] * tw, TRI.st[b][1] * th),
+        SH(TRI.st[c][0] * tw, TRI.st[c][1] * th), pts[a], pts[b], pts[c]);
+      else for (let j = 0; j < G.rows; j++) for (let i = 0; i < G.cols; i++) {
         const s00 = SH(U[i] * tw, V[j] * th), s10 = SH(U[i + 1] * tw, V[j] * th), s11 = SH(U[i + 1] * tw, V[j + 1] * th), s01 = SH(U[i] * tw, V[j + 1] * th);
         const d00 = pts[idx(i, j)], d10 = pts[idx(i + 1, j)], d11 = pts[idx(i + 1, j + 1)], d01 = pts[idx(i, j + 1)];
         tri(s00, s10, s11, d00, d10, d11); tri(s00, s11, s01, d00, d11, d01);
@@ -274,13 +281,14 @@ window.AopFitGrid = (() => {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const S = p => [p[0] * k + ox, p[1] * k + oy];
       ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,170,255,.9)'; ctx.beginPath();
-      for (let j = 0; j <= G.rows; j++) for (let i = 0; i <= G.cols; i++) {
+      if (TRI) for (const [a, b] of triEdges()) { ctx.moveTo(...S(pts[a])); ctx.lineTo(...S(pts[b])); }
+      else for (let j = 0; j <= G.rows; j++) for (let i = 0; i <= G.cols; i++) {
         const p = S(pts[idx(i, j)]);
         if (i < G.cols) { ctx.moveTo(...p); ctx.lineTo(...S(pts[idx(i + 1, j)])); }
         if (j < G.rows) { ctx.moveTo(...p); ctx.lineTo(...S(pts[idx(i, j + 1)])); }
       }
       ctx.stroke();
-      q('lines').style.display = mode === 'warp' && group ? '' : 'none';
+      q('lines').style.display = mode === 'warp' && group && !TRI ? '' : 'none';
       if (mode === 'warp') {
         const inG = group ? new Set(group) : null;
         for (let n = 0; n < pts.length; n++) {
@@ -315,7 +323,7 @@ window.AopFitGrid = (() => {
     }
     // --- transform helpers: the grid's own frame (its top row's direction), its box there, the handles on screen ---
     function frame(ids) {  // ids: the nodes boxed (default all)
-      const a = pts[idx(0, 0)], b = pts[idx(G.cols, 0)], ang = Math.atan2(b[1] - a[1], b[0] - a[0]), c = Math.cos(ang), s = Math.sin(ang);
+      const a = pts[corner(0, 0)], b = pts[corner(1, 0)], ang = Math.atan2(b[1] - a[1], b[0] - a[0]), c = Math.cos(ang), s = Math.sin(ang);
       const L = p => [p[0] * c + p[1] * s, -p[0] * s + p[1] * c], W = u => [u[0] * c - u[1] * s, u[0] * s + u[1] * c];
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const p of ids ? ids.map(n => pts[n]) : pts) { const [u, v] = L(p); x0 = Math.min(x0, u); y0 = Math.min(y0, v); x1 = Math.max(x1, u); y1 = Math.max(y1, v); }
@@ -330,7 +338,13 @@ window.AopFitGrid = (() => {
       return {F, pts: out, knob: [t[0] + up[0] * 30, t[1] + up[1] * 30]};
     }
     function knob() { const c = S(pts[sel]); return [c[0] + Math.cos(selAng) * 48, c[1] + Math.sin(selAng) * 48]; }
+    // where a node sits on the template, in cells of the lattice (triangle mode: its fraction x cols / rows)
+    const cellAt = n => TRI ? [TRI.st[n][0] * G.cols, TRI.st[n][1] * G.rows] : [n % (G.cols + 1), Math.floor(n / (G.cols + 1))];
+    const corner = (u, v) => { if (!TRI) return idx(u * G.cols, v * G.rows); let b = 0, bd = Infinity;
+      TRI.st.forEach((p, n) => { const d = Math.hypot(p[0] - u, p[1] - v); if (d < bd) { bd = d; b = n; } }); return b; };
     function weights(best, rad) {  // the nodes around `best` follow with a smooth falloff over `rad` cells
+      if (TRI) { const b = cellAt(best); return pts.map((_, n) => { if (n === best) return 1; if (!rad) return 0;
+        const c = cellAt(n), d = Math.hypot(c[0] - b[0], c[1] - b[1]); return d >= rad + 1 ? 0 : 0.5 * (1 + Math.cos(Math.PI * d / (rad + 1))); }); }
       const bi = best % (G.cols + 1), bj = Math.floor(best / (G.cols + 1));
       return pts.map((_, n) => {
         if (n === best) return 1; if (!rad) return 0;
@@ -339,10 +353,10 @@ window.AopFitGrid = (() => {
       });
     }
     function groupWeights(ids, rad) {  // the group moves whole; the nodes around it follow, fading over `rad` cells
-      const C = G.cols + 1, g = ids.map(n => [n % C, Math.floor(n / C)]), inG = new Set(ids);
+      const g = ids.map(cellAt), inG = new Set(ids);
       return pts.map((_, n) => {
         if (inG.has(n)) return 1; if (!rad) return 0;
-        const i = n % C, j = Math.floor(n / C);
+        const [i, j] = cellAt(n);
         let d = Infinity; for (const [a, b] of g) d = Math.min(d, Math.hypot(i - a, j - b));
         return d >= rad + 1 ? 0 : 0.5 * (1 + Math.cos(Math.PI * d / (rad + 1)));
       });
@@ -359,13 +373,12 @@ window.AopFitGrid = (() => {
       hist.push(pts.map(p => p.slice())); if (hist.length > 60) hist.shift();
       pts = pts.map(fn); dirty = true; say('chưa lưu'); draw();
     }
-    function setMode(m) {
-      mode = m; sel = -1; group = null; q('m-xf').classList.toggle('on', m === 'xf'); q('m-warp').classList.toggle('on', m === 'warp');
-      q('radl').style.display = m === 'warp' ? '' : 'none';
-      const tip = ((m === 'xf'
-        ? 'Biến đổi: kéo trong khung cam = dời template · ô vuông góc = co giãn giữ tỉ lệ (Shift: tự do, Alt: quanh tâm) · ô vuông cạnh = giãn một chiều · nút tròn = xoay (Shift: 15°) · mũi tên: dời 1 px (Shift: 10)'
-        : 'Uốn lưới: kéo điểm = uốn (Shift: chỉ một điểm) · bấm một điểm rồi kéo nút tròn cam = xoáy · kéo chỗ trống = khoanh một nhóm điểm (Shift/⌘: thêm) · ⌘/Ctrl + bấm điểm = thêm/bỏ điểm khỏi nhóm, rồi kéo khung cam của nhóm để dời / co giãn / xoay cả nhóm, các điểm quanh nhóm đi theo mượt (Vùng kéo) · L: nhóm thẳng hàng · C: uốn mượt · Esc: bỏ chọn') +
-        ' · bấm đúp lên một cạnh lưới: thêm cột / hàng đi qua chỗ đó · bấm đúp lên một điểm: xoá cột / hàng của nó · lăn chuột: phóng to · Space + kéo / chuột giữa: di chuyển khung nhìn · Ctrl+Z: hoàn tác').split(' · ').join('\n');
+    // one mode (the person: "bỏ chế độ biến đổi, bôi toàn bộ là biến đổi rồi"): a chosen group - a box dragged
+    // round nodes, or Ctrl+A for all - gets the transform box (move / scale / turn); the old whole-template mode went
+    function setMode() {
+      sel = -1; group = null;
+      const tip = ('Kéo điểm = uốn (Shift: chỉ một điểm) · bấm một điểm rồi kéo nút tròn cam = xoáy · kéo chỗ trống = khoanh một nhóm điểm (Shift/⌘: thêm) · Ctrl/⌘+A: chọn toàn bộ điểm · ⌘/Ctrl + bấm điểm = thêm/bỏ điểm khỏi nhóm · khung cam của nhóm: kéo trong khung = dời, ô vuông góc = co giãn giữ tỉ lệ (Shift: tự do, Alt: quanh tâm), ô vuông cạnh = giãn một chiều, nút tròn = xoay (Shift: 15°); các điểm quanh nhóm đi theo mượt (Vùng kéo) · mũi tên: dời nhóm / điểm đang chọn 1 px (Shift: 10) · L: nhóm thẳng hàng · C: uốn mượt · Esc: bỏ chọn' +
+        ' · ô vuông: bấm đúp lên cạnh = thêm cột / hàng, bấm đúp trong ô = thêm cả cột và hàng, bấm đúp lên điểm = xoá cột / hàng, Delete = xoá các cột / hàng được chọn trọn · tam giác: bấm đúp trong tam giác / lên cạnh = thêm điểm, bấm đúp lên điểm hoặc Delete = xoá các điểm đã chọn · lăn chuột: phóng to · Space + kéo / chuột giữa: di chuyển khung nhìn · Ctrl+Z: hoàn tác').split(' · ').join('\n');
       q('hint').dataset.tip = tip; q('hint').setAttribute('aria-label', tip);
       draw();
     }
@@ -377,14 +390,6 @@ window.AopFitGrid = (() => {
       // left button: on a node (10 px) moves that node, elsewhere moves the whole template grid (the mockup piece
       // stays); middle / right button or Space + drag pans the view
       const pan = ev.button !== 0 || space;
-      if (mode === 'xf' && !pan) {
-        const hit = xfHit(mx, my);
-        ev.preventDefault(); cv.setPointerCapture(ev.pointerId);
-        if (!hit) { drag = {pan: true, x: mx, y: my, ox, oy}; cv.style.cursor = 'grabbing'; return; }
-        hist.push(pts.map(p => p.slice())); if (hist.length > 60) hist.shift();
-        drag = {xf: hit, start: toPhoto(ev), base: pts.map(p => p.slice()), F: hit.H.F};
-        return;
-      }
       if (!pan && group) {  // the chosen group: its box moves / scales / turns it, the neighbours following
         const hit = xfHit(mx, my, group);
         if (hit) {
@@ -480,8 +485,8 @@ window.AopFitGrid = (() => {
       dirty = true; draw();
     }
     on(cv, 'pointermove', ev => {  // the cursor tells what a drag would do
-      if (drag || !G || space || (mode !== 'xf' && !group)) return;
-      const r = cv.getBoundingClientRect(), hit = xfHit(ev.clientX - r.left, ev.clientY - r.top, mode === 'xf' ? undefined : group);
+      if (drag || !G || space || !group) return;
+      const r = cv.getBoundingClientRect(), hit = xfHit(ev.clientX - r.left, ev.clientY - r.top, group);
       cv.style.cursor = !hit ? '' : hit.rot ? 'alias' : hit.move ? 'move' : (hit.h.hx && hit.h.hy) ? ((hit.h.hx === hit.h.hy) ? 'nwse-resize' : 'nesw-resize') : hit.h.hx ? 'ew-resize' : 'ns-resize';
     });
     const up = () => {
@@ -523,21 +528,23 @@ window.AopFitGrid = (() => {
       if (!(ev.ctrlKey || ev.metaKey) || !host.isConnected || typing()) return;
       const kk = ev.key.toLowerCase();
       if (kk === 'z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); }
+      else if (kk === 'a' && G) { ev.preventDefault(); bendDone(); sel = -1; group = pts.map((_, n) => n);  // all: the transform box
+        say(`đã chọn toàn bộ ${pts.length} điểm: kéo trong khung cam để dời, ô vuông để co giãn, nút tròn để xoay`); draw(); }
       else if (kk === 'y') { ev.preventDefault(); redo(); }
     });
     on(window, 'keydown', ev => {
       if (!host.isConnected || !G || typing() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key === 'Escape') { group = null; sel = -1; draw(); return; }
-      if (ev.key === 't' || ev.key === 'T') { setMode('xf'); return; }
-      if (ev.key === 'w' || ev.key === 'W') { setMode('warp'); return; }
+      if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); deleteChosen(); return; }
       if (ev.key === 'l' || ev.key === 'L') { lineTool('straight'); return; }
       if (ev.key === 'c' || ev.key === 'C') { lineTool('curve'); return; }
       if (ev.key === 'b' || ev.key === 'B') { bendToggle(); return; }
       const mv = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[ev.key];
       if (!mv || /SELECT/.test(document.activeElement?.tagName || '')) return;
       ev.preventDefault();
-      const st = (ev.shiftKey ? 10 : 1) / k;  // screen px
-      affine(p => [p[0] + mv[0] * st, p[1] + mv[1] * st]);
+      const st = (ev.shiftKey ? 10 : 1) / k;  // screen px; the group, else the chosen node, else every node
+      const only = group ? new Set(group) : sel >= 0 ? new Set([sel]) : null;
+      affine((p, n) => !only || only.has(n) ? [p[0] + mv[0] * st, p[1] + mv[1] * st] : p);
     });
     // --- line tools on the chosen group: each row (and column) run of >= 3 chosen nodes laid straight between its two
     // ends, or on a smooth curve through them (ends kept); the nodes around the group follow, fading over `Vùng kéo` ---
@@ -589,7 +596,8 @@ window.AopFitGrid = (() => {
         return [Q[m - 1][0] + (Q[m][0] - Q[m - 1][0]) * r, Q[m - 1][1] + (Q[m][1] - Q[m - 1][1]) * r]; });
     }
     function lineTool(how) {
-      if (mode !== 'warp' || !group) { say('chọn một nhóm điểm trước (Uốn lưới, kéo khung quanh các điểm)'); return; }
+      if (TRI) return say('lưới tam giác: không có hàng / cột để thẳng hàng');
+      if (mode !== 'warp' || !group) { say('chọn một nhóm điểm trước (kéo khung quanh các điểm)'); return; }
       const {lines} = groupLines(group);
       if (!lines.length) { say('cần ít nhất 3 điểm liền nhau trên một hàng hoặc cột'); return; }
       const before = pts.map(p => p.slice()), now = pts.map(p => p.slice());
@@ -696,7 +704,7 @@ window.AopFitGrid = (() => {
       const b = bendBlock(group);
       q('bendwho').textContent = group ? `nhóm ${group.length} điểm (c${b[0]}–${b[1]}, r${b[2]}–${b[3]})` : 'cả lưới (chọn nhóm điểm ở Uốn lưới để chỉ cong một phần)';
     }
-    function bendToggle() { const bar = q('bendbar'), show = bar.style.display === 'none'; bendDone(); bar.style.display = show ? '' : 'none'; if (show) bendWho(); }
+    function bendToggle() { if (TRI) return say('lưới tam giác: không có Cong / giãn / cầu (dùng lưới ô vuông)'); const bar = q('bendbar'), show = bar.style.display === 'none'; bendDone(); bar.style.display = show ? '' : 'none'; if (show) bendWho(); }
     ['bR', 'sR', 'bC', 'sC', 'tR', 'tC', 'dm'].forEach(k2 => { q(k2).oninput = bendApply; q(k2).ondblclick = () => { q(k2).value = 0; bendApply(); }; });
     q('bendok').onclick = () => { bendDone(); bendWho(); };
     q('bendbtn').onclick = bendToggle;
@@ -722,31 +730,68 @@ window.AopFitGrid = (() => {
       bendDone(); hist.push(tagged()); if (hist.length > 60) hist.shift();
       fn(); group = null; sel = -1; hidePop(); showDims(); dirty = true; say(note); draw();
     }
+    function addCol(i, t) {  // a column through cell column i at t (0..1 across it), its nodes on the row edges
+      const C = G.cols + 1, out = [];
+      for (let j = 0; j <= G.rows; j++) { const row = pts.slice(j * C, (j + 1) * C); row.splice(i + 1, 0, lerp(row[i], row[i + 1], t)); out.push(...row); }
+      G.us.splice(i + 1, 0, G.us[i] + (G.us[i + 1] - G.us[i]) * t); pts = out; G.cols++;
+    }
+    function addRow(j, t) {
+      const C = G.cols + 1, row = [];
+      for (let i = 0; i < C; i++) row.push(lerp(pts[idx(i, j)], pts[idx(i, j + 1)], t));
+      pts.splice((j + 1) * C, 0, ...row);
+      G.vs.splice(j + 1, 0, G.vs[j] + (G.vs[j + 1] - G.vs[j]) * t); G.rows++;
+    }
     function insertLine(e) {
       if (e.dir === 'c') {
         if (G.cols >= LATTICE_MAX) return say(`tối đa ${LATTICE_MAX} cột`);
-        relattice(() => {
-          const C = G.cols + 1, out = [];
-          for (let j = 0; j <= G.rows; j++) { const row = pts.slice(j * C, (j + 1) * C); row.splice(e.i + 1, 0, lerp(row[e.i], row[e.i + 1], e.t)); out.push(...row); }
-          G.us.splice(e.i + 1, 0, G.us[e.i] + (G.us[e.i + 1] - G.us[e.i]) * e.t); pts = out; G.cols++;
-        }, `đã thêm cột (${G.cols + 1} cột, chưa lưu)`);
+        relattice(() => addCol(e.i, e.t), `đã thêm cột (${G.cols + 1} cột, chưa lưu)`);
       } else {
         if (G.rows >= LATTICE_MAX) return say(`tối đa ${LATTICE_MAX} hàng`);
-        relattice(() => {
-          const C = G.cols + 1, row = [];
-          for (let i = 0; i < C; i++) row.push(lerp(pts[idx(i, e.j)], pts[idx(i, e.j + 1)], e.t));
-          pts.splice((e.j + 1) * C, 0, ...row);
-          G.vs.splice(e.j + 1, 0, G.vs[e.j] + (G.vs[e.j + 1] - G.vs[e.j]) * e.t); G.rows++;
-        }, `đã thêm hàng (${G.rows + 1} hàng, chưa lưu)`);
+        relattice(() => addRow(e.j, e.t), `đã thêm hàng (${G.rows + 1} hàng, chưa lưu)`);
       }
     }
+    function insertCross(mx, my) {  // a double-click inside a cell: a column and a row through that spot
+      const x = [(mx - ox) / k, (my - oy) / k], C = G.cols + 1;
+      for (let j = 0; j < G.rows; j++) for (let i = 0; i < G.cols; i++) {
+        const a = j * C + i;
+        for (const t of [[a, a + 1, a + C + 1], [a, a + C + 1, a + C]]) {
+          const w = bary(pts, t, x); if (Math.min(...w) < -1e-9) continue;
+          const u = t.reduce((s, n, m) => s + w[m] * G.us[n % C], 0), v = t.reduce((s, n, m) => s + w[m] * G.vs[Math.floor(n / C)], 0);
+          const fu = (u - G.us[i]) / (G.us[i + 1] - G.us[i]), fv = (v - G.vs[j]) / (G.vs[j + 1] - G.vs[j]);
+          const okC = G.cols < LATTICE_MAX && fu > 0.08 && fu < 0.92, okR = G.rows < LATTICE_MAX && fv > 0.08 && fv < 0.92;
+          if (!okC && !okR) return say('quá sát đường lưới');
+          relattice(() => { if (okC) addCol(i, fu); if (okR) addRow(j, fv); },
+            `đã thêm${okC ? ' cột' : ''}${okC && okR ? ' và' : ''}${okR ? ' hàng' : ''} (${G.cols + (okC ? 1 : 0)}×${G.rows + (okR ? 1 : 0)}, chưa lưu)`);
+          return;
+        }
+      }
+      say('bấm đúp trong lưới để thêm');
+    }
+    function removeLines(cols, rows) {  // interior column / row indices
+      const cs = new Set(cols), rs = new Set(rows), C = G.cols + 1;
+      pts = pts.filter((_, m) => !cs.has(m % C) && !rs.has(Math.floor(m / C)));
+      G.us = G.us.filter((_, i) => !cs.has(i)); G.vs = G.vs.filter((_, j) => !rs.has(j));
+      G.cols -= cs.size; G.rows -= rs.size;
+    }
     function removeLine(dir, n) {
-      if (dir === 'c') relattice(() => {
-        const C = G.cols + 1; pts = pts.filter((_, m) => m % C !== n); G.us.splice(n, 1); G.cols--;
-      }, `đã xoá cột (${G.cols - 1} cột, chưa lưu)`);
-      else relattice(() => {
-        pts.splice(n * (G.cols + 1), G.cols + 1); G.vs.splice(n, 1); G.rows--;
-      }, `đã xoá hàng (${G.rows - 1} hàng, chưa lưu)`);
+      if (dir === 'c') relattice(() => removeLines([n], []), `đã xoá cột (${G.cols - 1} cột, chưa lưu)`);
+      else relattice(() => removeLines([], [n]), `đã xoá hàng (${G.rows - 1} hàng, chưa lưu)`);
+    }
+    function deleteChosen() {  // Delete / Backspace: the chosen points (triangles), or whole chosen columns / rows (lattice)
+      const ids = group ? group.slice() : sel >= 0 ? [sel] : [];
+      if (!ids.length) return say('chọn điểm trước (bấm điểm, kéo khung hoặc Ctrl+A)');
+      if (TRI) {
+        let done = 0, kept = 0;
+        relattice(() => { for (const v of ids.sort((a, b) => b - a)) { if (triCut(v)) done++; else kept++; } },
+          `đã xoá ${ids.length} điểm (chưa lưu)`);
+        if (!done) { undo(); fut.length = 0; undoBtns(); }
+        return say(done ? `đã xoá ${done} điểm${kept ? `, giữ ${kept} điểm (góc template / không lấp được lỗ)` : ''} (chưa lưu)` : 'không xoá được điểm nào (góc template / không lấp được lỗ)');
+      }
+      const C = G.cols + 1, set = new Set(ids), cols = [], rows = [];
+      for (let i = 1; i < G.cols; i++) { let all = true; for (let j = 0; j <= G.rows && all; j++) all = set.has(j * C + i); if (all) cols.push(i); }
+      for (let j = 1; j < G.rows; j++) { let all = true; for (let i = 0; i <= G.cols && all; i++) all = set.has(j * C + i); if (all) rows.push(j); }
+      if (!cols.length && !rows.length) return say('lưới ô vuông: chọn trọn một cột / hàng (kéo khung dọc theo nó) để xoá, hoặc bấm đúp lên điểm');
+      relattice(() => removeLines(cols, rows), `đã xoá ${cols.length} cột, ${rows.length} hàng (chưa lưu)`);
     }
     function hidePop() { q('pop').hidden = true; }
     on(cv, 'dblclick', ev => {
@@ -758,6 +803,7 @@ window.AopFitGrid = (() => {
       while (hist.length && same(hist[hist.length - 1])) hist.pop();
       undoBtns();
       const r = cv.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+      if (TRI) return triDbl(mx, my);
       let best = -1, bd = 10 * 10;
       pts.forEach((p, n) => { const dx = p[0] * k + ox - mx, dy = p[1] * k + oy - my, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = n; } });
       if (best >= 0) {  // a node: a small menu, its column / its row (an outer one stays: it is the template's edge)
@@ -771,14 +817,215 @@ window.AopFitGrid = (() => {
         sel = best; draw(); return;
       }
       const e = edgeAt(mx, my);
-      if (e) insertLine(e);
+      if (e) insertLine(e); else insertCross(mx, my);
     });
     on(cv, 'pointerdown', () => hidePop());
     on(window, 'keydown', ev => { if (ev.key === 'Escape') hidePop(); });
+    // --- triangle mode: points anywhere. The triangles cover the template box (st); a new point splits the
+    // triangle (or the edge) it lands on, a removed point's hole is filled again (ear clipping on the template)
+    function triEdges() { const seen = new Set(), out = [];
+      for (const t of TRI.tris) for (let m = 0; m < 3; m++) { const a = t[m], b = t[(m + 1) % 3], key = a < b ? a + ',' + b : b + ',' + a;
+        if (!seen.has(key)) { seen.add(key); out.push([a, b]); } }
+      return out; }
+    const cross = (P, a, b, c) => (P[b][0] - P[a][0]) * (P[c][1] - P[a][1]) - (P[b][1] - P[a][1]) * (P[c][0] - P[a][0]);
+    function kindUi() {
+      const t = !!TRI;
+      q('k-lat').classList.toggle('on', !t); q('k-tri').classList.toggle('on', t);
+      ['nc', 'nr', 'nList', 'bendbtn'].forEach(k2 => { q(k2).disabled = t; });
+      if (t) { q('bendbar').style.display = 'none'; bendDone(); }
+    }
+    function triMesh() {  // a real triangle mesh over the template box: staggered rows, near-equilateral triangles
+      const W = G.crop[2], H = G.crop[3], a = W / G.cols;  // the side: about a lattice cell's width
+      const nr = Math.max(1, Math.round(H / (a * Math.sqrt(3) / 2))), rowsP = [], st = [];
+      for (let j = 0; j <= nr; j++) {
+        const v = j / nr, off = j % 2 ? 0.5 : 0, row = [];
+        const add = u => { row.push(st.length); st.push([u, v]); };
+        add(0);
+        for (let i = off ? 0.5 : 1; i < G.cols - 1e-6; i += 1) add(i / G.cols);
+        add(1); rowsP.push(row);
+      }
+      const tris = [], len = (x, y) => Math.hypot((st[x][0] - st[y][0]) * W, (st[x][1] - st[y][1]) * H);
+      for (let j = 0; j < nr; j++) {  // zip two rows: always the shorter diagonal
+        const A = rowsP[j], B = rowsP[j + 1]; let i = 0, m = 0;
+        while (i < A.length - 1 || m < B.length - 1) {
+          const takeA = m >= B.length - 1 || (i < A.length - 1 && len(A[i + 1], B[m]) <= len(A[i], B[m + 1]));
+          if (takeA) { tris.push([A[i], A[i + 1], B[m]]); i++; } else { tris.push([A[i], B[m + 1], B[m]]); m++; }
+        }
+      }
+      return {st, tris};
+    }
+    // the coarse piece mesh gets points where the lattice bends: every edge whose middle prints more than TRI_TOL
+    // px off the lattice is split (worst first), so switching to triangles does not move the print (a 12-across
+    // mesh over a 30 x 38 fit moved it up to 17 px; an even 30-across one needs 590 points)
+    const TRI_TOL = 3, TRI_TOL_RIM = Infinity, TRI_MAX = 1500;
+    const inPoly = (P, x) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+      if ((P[i][1] > x[1]) !== (P[j][1] > x[1]) && x[0] < (P[j][0] - P[i][0]) * (x[1] - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; } return c; };
+    function refineTo(M, np, lst, outline) {  // not on the rim round the piece (nothing prints there; the lattice
+      // folds off the cloth and following it took the mesh to the 1500-point cap, 1200 at 8 px)
+      for (let round = 0; round < 12; round++) {
+        const seen = new Set(), E = [];
+        for (const t of M.tris) for (let m = 0; m < 3; m++) { const a = t[m], b = t[(m + 1) % 3], key = a < b ? a * 1e6 + b : b * 1e6 + a;
+          if (!seen.has(key)) { seen.add(key); E.push([a, b]); } }
+        const cand = [];
+        for (const [a, b] of E) {
+          const mp = lerp(np[a], np[b], 0.5);
+          const tol = outline && !inPoly(outline, mp) ? TRI_TOL_RIM : TRI_TOL;
+          const sm = lerp(M.st[a], M.st[b], 0.5), tp = latAt(sm);
+          const err = Math.hypot(tp[0] - mp[0], tp[1] - mp[1]);
+          if (err > tol) cand.push([err / tol, a, b, sm, tp]);
+        }
+        if (!cand.length || np.length >= TRI_MAX) break;
+        cand.sort((x, y) => y[0] - x[0]);
+        const touched = new Set(); let split = 0;
+        const faceOf = new Map(); M.tris.forEach((t, i) => t.forEach(v => { if (!faceOf.has(v)) faceOf.set(v, []); faceOf.get(v).push(i); }));
+        for (const [, a, b, sm, tp] of cand) {
+          if (np.length >= TRI_MAX) break;
+          const faces = faceOf.get(a).filter(i => M.tris[i].includes(b));
+          if (faces.some(i => touched.has(i))) continue;
+          const m = np.length; np.push(tp); M.st.push(sm);
+          for (const i of faces) {
+            const t = M.tris[i], j = [0, 1, 2].find(j => (t[j] === a && t[(j + 1) % 3] === b) || (t[j] === b && t[(j + 1) % 3] === a));
+            const x = t[j], y = t[(j + 1) % 3], z = t[(j + 2) % 3];
+            M.tris[i] = [x, m, z]; M.tris.push([m, y, z]); touched.add(i); touched.add(M.tris.length - 1);
+          }
+          split++;
+        }
+        if (!split) break;
+      }
+    }
+    function toTri() {
+      if (TRI) return;
+      const C = G.cols + 1, lst = [], ltris = [];
+      for (let j = 0; j <= G.rows; j++) for (let i = 0; i <= G.cols; i++) lst.push([G.us[i], G.vs[j]]);
+      for (let j = 0; j < G.rows; j++) for (let i = 0; i < G.cols; i++) { const a = j * C + i;  // as the render splits a cell
+        ltris.push([a, a + 1, a + C + 1], [a, a + C + 1, a + C]); }
+      TRI = {st: lst, tris: ltris};  // the lattice as triangles: maps between the photo and the template now
+      let M, np;
+      if (G.piece_mesh) {  // a mesh on the piece's outline (as step 2's piece meshes): each point's template spot
+        np = G.piece_mesh.points.map(p => p.slice());
+        M = {st: np.map(p => triAt(p, pts, lst)), tris: G.piece_mesh.tris.map(t => t.slice())};
+        refineTo(M, np, lst, G.piece_mesh.outline);
+      } else { M = triMesh(); np = M.st.map(u => triAt(u, lst, pts)); }  // else over the template box
+      TRI = null;
+      bendDone(); hist.push(tagged()); TRI = M; pts = np; group = null; sel = -1; kindUi(); dirty = true;
+      say('lưới tam giác: bấm đúp để thêm / xoá điểm (chưa lưu)'); draw();
+    }
+    function toLattice() {
+      if (!TRI) return;
+      const lattice = TRI.st.length === (G.cols + 1) * (G.rows + 1) && TRI.st.every((p, n) => p[0] === G.us[n % (G.cols + 1)] && p[1] === G.vs[Math.floor(n / (G.cols + 1))]);
+      if (!lattice && !confirm(`Về lưới ô vuông ${G.cols}×${G.rows}: các điểm được lấy mẫu lại từ lưới tam giác, điểm thêm tay sẽ mất. Tiếp tục?`)) return;
+      hist.push(tagged());
+      if (!lattice) {  // sample the triangles at the lattice nodes
+        const out = [];
+        for (let j = 0; j <= G.rows; j++) for (let i = 0; i <= G.cols; i++) out.push(triAt([G.us[i], G.vs[j]], TRI.st, pts));
+        pts = out;
+      }
+      TRI = null; group = null; sel = -1; kindUi(); dirty = true; say('lưới ô vuông (chưa lưu)'); draw();
+    }
+    function bary(P, t, x) {  // barycentric of x in triangle t over points P
+      const A = P[t[0]], B = P[t[1]], C = P[t[2]];
+      const d = ((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])) || 1e-12;
+      const wa = ((B[0] - x[0]) * (C[1] - x[1]) - (B[1] - x[1]) * (C[0] - x[0])) / d;
+      const wb = ((x[0] - A[0]) * (C[1] - A[1]) - (x[1] - A[1]) * (C[0] - A[0])) / d;
+      return [wa, wb, 1 - wa - wb];
+    }
+    function latAt(u) {  // a template spot -> photo px through the lattice (its cell found directly; render's split)
+      const find = (f, x) => { let lo = 0, hi = f.length - 2; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (f[m] <= x) lo = m; else hi = m - 1; } return lo; };
+      const i = find(G.us, u[0]), j = find(G.vs, u[1]), C = G.cols + 1, a = j * C + i, L = [];
+      const st = n => [G.us[n % C], G.vs[Math.floor(n / C)]], S = {[a]: st(a), [a + 1]: st(a + 1), [a + C]: st(a + C), [a + C + 1]: st(a + C + 1)};
+      let t = [a, a + 1, a + C + 1], w = bary(S, t, u);
+      if (Math.min(...w) < -1e-9) { const t2 = [a, a + C + 1, a + C], w2 = bary(S, t2, u); if (Math.min(...w2) > Math.min(...w)) { t = t2; w = w2; } }
+      return [0, 1].map(d => w[0] * pts[t[0]][d] + w[1] * pts[t[1]][d] + w[2] * pts[t[2]][d]);
+    }
+    function triAt(x, from, to) {  // x in `from` space -> `to` space through the triangle holding it (else the least outside)
+      let best = null, bw = -Infinity;
+      for (const t of TRI.tris) { const w = bary(from, t, x), m = Math.min(...w); if (m > bw) { bw = m; best = [t, w]; } }
+      const [t, w] = best; return [0, 1].map(d => w[0] * to[t[0]][d] + w[1] * to[t[1]][d] + w[2] * to[t[2]][d]);
+    }
+    function triDbl(mx, my) {
+      const sp = pts.map(p => [p[0] * k + ox, p[1] * k + oy]);
+      let best = -1, bd = 10 * 10;
+      sp.forEach((p, n) => { const d = (p[0] - mx) ** 2 + (p[1] - my) ** 2; if (d < bd) { bd = d; best = n; } });
+      if (best >= 0) return triRemove(best);
+      let e = null, ed = 8 * 8;  // an edge: split it (a point inside a thin triangle would make slivers)
+      for (const [a, b] of triEdges()) {
+        const vx = sp[b][0] - sp[a][0], vy = sp[b][1] - sp[a][1], l2 = vx * vx + vy * vy || 1;
+        const t = ((mx - sp[a][0]) * vx + (my - sp[a][1]) * vy) / l2; if (t < 0.08 || t > 0.92) continue;
+        const d = (sp[a][0] + vx * t - mx) ** 2 + (sp[a][1] + vy * t - my) ** 2; if (d < ed) { ed = d; e = [a, b, t]; }
+      }
+      if (e) return triSplitEdge(...e);
+      const x = [(mx - ox) / k, (my - oy) / k];
+      const t = TRI.tris.find(t => Math.min(...bary(pts, t, x)) >= -1e-9);
+      if (!t) return say('bấm đúp trong lưới để thêm điểm');
+      const w = bary(pts, t, x), u = [0, 1].map(d => w[0] * TRI.st[t[0]][d] + w[1] * TRI.st[t[1]][d] + w[2] * TRI.st[t[2]][d]);
+      relattice(() => {
+        const m = pts.length; pts.push(x); TRI.st.push(u);
+        const [a, b, c] = t; TRI.tris.splice(TRI.tris.indexOf(t), 1, [a, b, m], [b, c, m], [c, a, m]);
+      }, `đã thêm điểm (${pts.length + 1} điểm, chưa lưu)`);
+      sel = pts.length - 1; draw();
+    }
+    function triSplitEdge(a, b, t) {
+      relattice(() => {
+        const m = pts.length; pts.push(lerp(pts[a], pts[b], t)); TRI.st.push(lerp(TRI.st[a], TRI.st[b], t));
+        const out = [];
+        for (const f of TRI.tris) {
+          const i = [0, 1, 2].find(i => (f[i] === a && f[(i + 1) % 3] === b) || (f[i] === b && f[(i + 1) % 3] === a));
+          if (i === undefined) { out.push(f); continue; }
+          const x = f[i], y = f[(i + 1) % 3], c = f[(i + 2) % 3]; out.push([x, m, c], [m, y, c]);
+        }
+        TRI.tris = out;
+      }, `đã thêm điểm trên cạnh (${pts.length + 1} điểm, chưa lưu)`);
+      sel = pts.length - 1; draw();
+    }
+    function earclip(poly, P, sign) {  // a simple polygon (point indices, turning `sign`) -> triangles, or null
+      const V = poly.slice(), out = [];
+      const inside = (d, a, b, c) => cross(P, a, b, d) * sign > 1e-12 && cross(P, b, c, d) * sign > 1e-12 && cross(P, c, a, d) * sign > 1e-12;
+      while (V.length > 3) {
+        let cut = false;
+        for (let i = 0; i < V.length; i++) {
+          const a = V[(i + V.length - 1) % V.length], b = V[i], c = V[(i + 1) % V.length];
+          if (cross(P, a, b, c) * sign <= 1e-12) continue;
+          if (V.some(d => d !== a && d !== b && d !== c && inside(d, a, b, c))) continue;
+          out.push([a, b, c]); V.splice(i, 1); cut = true; break;
+        }
+        if (!cut) return null;
+      }
+      if (cross(P, V[0], V[1], V[2]) * sign <= 1e-12) return null;
+      out.push(V); return out;
+    }
+    function triRemove(v) {
+      const [u0, v0] = TRI.st[v], E = 1e-9;
+      if ((u0 < E || u0 > 1 - E) && (v0 < E || v0 > 1 - E)) return say('điểm góc của template: không xoá được');
+      if (!triFill(v)) return say('không xoá được điểm này (lỗ không lấp lại được)');
+      relattice(() => triCut(v), `đã xoá điểm (${pts.length - 1} điểm, chưa lưu)`);
+    }
+    function triCut(v) {  // remove point v and fill its hole; false (nothing changed) for a box corner / a hole it cannot fill
+      const [u0, v0] = TRI.st[v], E = 1e-9;
+      if ((u0 < E || u0 > 1 - E) && (v0 < E || v0 > 1 - E)) return false;
+      const fill = triFill(v); if (!fill) return false;
+      const fix = i => i > v ? i - 1 : i;
+      TRI.tris = [...TRI.tris.filter(t => !t.includes(v)), ...fill].map(t => t.map(fix));
+      pts.splice(v, 1); TRI.st.splice(v, 1);
+      return true;
+    }
+    function triFill(v) {  // the triangles that fill point v's hole (ear clipping on the template), or null
+      const faces = TRI.tris.filter(t => t.includes(v));
+      if (!faces.length) return null;
+      const next = new Map(), sign = Math.sign(cross(TRI.st, ...faces[0])) || 1;
+      for (const f of faces) { const i = f.indexOf(v); next.set(f[(i + 1) % 3], f[(i + 2) % 3]); }
+      const ends = new Set(next.values());
+      let start = [...next.keys()].find(a => !ends.has(a));  // an open link: the point is on the box's edge
+      const ring = [];
+      if (start === undefined) start = next.keys().next().value;
+      for (let a = start, n = 0; a !== undefined && n <= next.size; n++) { ring.push(a); a = next.get(a); if (a === start) break; }
+      return earclip(ring, TRI.st, sign);
+    }
+    q('k-lat').onclick = toLattice; q('k-tri').onclick = toTri;
     function step(from, to) {  // one snapshot from `from` back into the lattice, the current one onto `to`
       if (!from.length) return; bendDone(); Array.prototype.push.call(to, tagged()); pts = from.pop();
       if (pts.dims && (pts.dims[0] !== G.cols || pts.dims[1] !== G.rows)) { [G.cols, G.rows] = pts.dims; group = null; sel = -1; showDims(); }
       if (pts.us) { G.us = pts.us; G.vs = pts.vs; }
+      if ('tri' in pts) { TRI = pts.tri; kindUi(); }
       hidePop();
       dirty = true; say('chưa lưu'); draw(); undoBtns();
     }
@@ -786,11 +1033,10 @@ window.AopFitGrid = (() => {
     function redo() { step(fut, hist); }
     function undoBtns() { q('undo').disabled = !hist.length; q('redo').disabled = !fut.length; }
     q('undo').onclick = undo; q('redo').onclick = redo;
-    q('m-xf').onclick = () => setMode('xf'); q('m-warp').onclick = () => setMode('warp');
-    setMode('xf');
+    setMode();
     q('op').oninput = draw; q('edge').onchange = draw;
     q('layer').onchange = async () => { if (q('layer').value === 'ref') await loadRef(); draw(); };
-    q('auto').onclick = () => { if (!G) return; hist.push(tagged()); [G.cols, G.rows] = G.dims0; G.us = even(G.cols); G.vs = even(G.rows); group = null; sel = -1; showDims(); pts = G.auto.map(p => p.slice()); dirty = true; say('máy tự ghép (chưa lưu)'); draw(); };
+    q('auto').onclick = () => { if (!G) return; hist.push(tagged()); [G.cols, G.rows] = G.dims0; G.us = even(G.cols); G.vs = even(G.rows); TRI = null; kindUi(); group = null; sel = -1; showDims(); pts = G.auto.map(p => p.slice()); dirty = true; say('máy tự ghép (chưa lưu)'); draw(); };
     q('flat').onclick = () => { if (!G) return; hist.push(pts.map(p => p.slice())); pts = flatGrid(); dirty = true; say('lưới phẳng (chưa lưu)'); draw(); };
     function setDims(n) {
       q('nMenu').hidden = true;
@@ -824,8 +1070,8 @@ window.AopFitGrid = (() => {
     q('save').onclick = async () => {
       say('đang lưu…');
       try {
-        await o.api('PUT', `/templates/${o.templateId}/print-grid/${o.piece}`, {cols: G.cols, rows: G.rows, points: pts,
-          us: isEven(G.us) ? null : G.us, vs: isEven(G.vs) ? null : G.vs});
+        await o.api('PUT', `/templates/${o.templateId}/print-grid/${o.piece}`, TRI ? {cols: G.cols, rows: G.rows, points: pts, st: TRI.st, tris: TRI.tris}
+          : {cols: G.cols, rows: G.rows, points: pts, us: isEven(G.us) ? null : G.us, vs: isEven(G.vs) ? null : G.vs});
         await o.api('POST', `/templates/${o.templateId}/publish`, {note: `ghép template ${o.piece}`});  // all mockups / runs use it
         G.saved = true; dirty = false; say('đã lưu'); o.onSaved && o.onSaved();
       } catch (e) { say(e.message); }
