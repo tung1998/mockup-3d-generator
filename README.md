@@ -4,14 +4,45 @@ Tool tạo mockup in toàn thân (all-over-print, áo cắt may): từ một ả
 
 Tách ra từ `mockup-generate` (trước đây là `mockgen/aop`). Package: `fullprint`.
 
+## Cài trên máy mới
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh          # uv (tự tải Python 3.11)
+git clone git@github.com:tung1998/mockup-generate-fullprint.git && cd mockup-generate-fullprint
+uv venv && uv pip install -e '.[dev]'
+.venv/bin/fullprint serve --port 8090 --root jobs/aop
+```
+
+Mở **http://127.0.0.1:8090/app#/setup** (nút ⚙ Cài đặt) và chọn:
+
+1. **Tạo ảnh bằng gì?** Chọn một cách, điền đúng ô hiện ra rồi bấm "Kiểm tra" (không tốn tiền):
+
+   | Cách | Cần gì | Chi phí |
+   |---|---|---|
+   | Codex CLI (mặc định) | `npm i -g @openai/codex` rồi `codex login` (gói ChatGPT) | 0đ |
+   | OpenAI API | API key (platform.openai.com) | trả phí |
+   | Google Gemini API | API key (aistudio.google.com) | trả phí, có hạn mức thử |
+   | OpenRouter | API key (openrouter.ai), một key nhiều model | trả phí |
+   | fal.ai | API key (fal.ai) | trả phí |
+   | Azure OpenAI | Endpoint + key; ô Model = tên deployment | trả phí |
+   | Máy chủ tương thích OpenAI | Địa chỉ `.../v1` (LiteLLM, LocalAI...), key tuỳ chọn | tuỳ máy chủ |
+
+2. **Agent xem và sửa**: Claude Code CLI (`npm i -g @anthropic-ai/claude-code`, chạy `claude` một lần để đăng
+   nhập), Codex CLI, hoặc Tắt.
+3. Bấm **Lưu cài đặt**. Các tuỳ chọn khác nằm trong "Nâng cao", không cần đụng tới.
+
+Key lưu ở `jobs/aop/secrets.json` (quyền 600), không gửi lại trình duyệt. Biến môi trường cũng được:
+`OPENAI_API_KEY`, `GEMINI_API_KEY`, `FAL_KEY`, `OPENROUTER_API_KEY`, `AZURE_OPENAI_ENDPOINT` + `AZURE_OPENAI_API_KEY`,
+`OPENAI_COMPAT_BASE_URL` (+ `OPENAI_COMPAT_API_KEY`), `ANTHROPIC_API_KEY`.
+
+Template in (`jobs/aop/print-templates/`) nhập từ PSD: `.venv/bin/fullprint print-template <file.psd> --root jobs/aop`.
+
 ## Chạy
 
 ```bash
-python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/fullprint serve --port 8090 --root jobs/aop --read-root docs/samples
 #   app:    http://127.0.0.1:8090/app   (1. chuẩn hoá · 2. tách mảnh · 3. ghép template · 4. thiết kế)
 #   editor: http://127.0.0.1:8090/editor?t=<id>     MCP: http://127.0.0.1:8090/mcp
-.venv/bin/fullprint print-template AOP-sweat-template.psd --root jobs/aop   # nhập template in từ PSD
 .venv/bin/pytest -q
 ```
 

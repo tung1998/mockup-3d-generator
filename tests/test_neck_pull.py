@@ -172,3 +172,48 @@ def test_shoulder_part_laid_by_row_when_asked(monkeypatch):
     assert abs(off[i] - a[i]) < 1e-9
     assert abs(on[i] - 0.16) < 0.02  # template y 40 - 0.4 * 60 = 16
     assert np.all(np.diff(on) >= -1e-9)
+
+
+def _drooped(drop_px=40.0):
+    """Level rows; the rows under the neck drop toward the LEFT end only (a sloping shoulder seen from the front),
+    over their first quarter: no bow in the middle."""
+    st = printfile.grid_st(COLS, ROWS)
+    P = st * 400.0 + 50.0
+    band = np.clip(1 - np.abs(st[:, 1] - 0.28) / 0.08, 0, 1)
+    P[:, 1] += drop_px * band * np.clip(1 - st[:, 0] / 0.25, 0, 1)
+    return P
+
+
+def test_a_shoulder_dropping_at_one_end_is_no_pull():
+    """gen0040 F (the person's level grid, 2026-12-10): F40 tilted down to the left with the shoulder; against the
+    end-to-end chord the level middle read as a 22 px pull and the piece scored 52."""
+    c = checks.grid_check(_drooped(), COLS, ROWS, _mask(), _seam(), body=True, front=True)
+    assert c["neck_pull"]["share"] < checks.NECK_PULL_FAIL
+    assert not any("neck_pull" in i or "neck_sag" in i for i in c["issues"])
+
+
+def _side_under_sleeve():
+    """The body's left side hidden under a sleeve hanging over it from y 150 to 420: the piece's visible edge lies
+    14 px in from the template's side seam there."""
+    m = _mask()
+    m[150:420, 50:64] = False
+    under = np.zeros_like(m)
+    under[140:430, 20:64] = True  # the sleeve's px (no traced stitch near them)
+    return m, under
+
+
+def test_a_side_seam_under_a_hanging_sleeve_is_not_off():
+    m, under = _side_under_sleeve()
+    c = checks.grid_check(_lattice(0), COLS, ROWS, m, _seam(), body=True)
+    assert c["sides"]["run"]["median_px"] > checks.RUN_FAIL  # read as off without the sleeve known
+    c = checks.grid_check(_lattice(0), COLS, ROWS, m, _seam(), body=True, under=under)
+    assert c["sides"].get("run", {}).get("median_px", 0) <= checks.RUN_FAIL
+
+
+def test_under_front_keeps_px_near_traced_stitches():
+    lab = np.zeros((100, 100), np.uint8)
+    lab[:, 50:] = 2  # a sleeve
+    lines = np.zeros_like(lab)
+    lines[:, 52] = 255  # an armhole's stitches along its edge
+    u = checks.under_front(lab, lines, [2])
+    assert not u[:, 50:52 + checks.UNDER_FAR].any() and u[:, 52 + checks.UNDER_FAR + 1:].all()

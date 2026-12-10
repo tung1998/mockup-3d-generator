@@ -50,8 +50,14 @@ class OpenAIClient:
 
     def __init__(self, api_key=None, transport: Transport | None = None, cache_dir: Path | None = None,
                  image_model: str | None = None, text_model: str | None = None, timeout: int = 300,
-                 quality: str = QUALITY):
+                 quality: str = QUALITY, base_url: str | None = None, auth: str = "bearer",
+                 provider: str = "openai"):
+        """`base_url` / `auth` ("bearer" | "api-key" header) / `provider`: the same API elsewhere (Azure OpenAI's v1
+        API, an OpenAI-compatible server)."""
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY")
+        self.base_url = (base_url or BASE_URL).rstrip("/")
+        self.auth = auth
+        self.provider = provider
         self.transport = transport or self._http
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self.image_model = image_model or os.environ.get("OPENAI_IMAGE_MODEL") or IMAGE_MODEL
@@ -63,23 +69,25 @@ class OpenAIClient:
 
     def _http(self, url: str, kwargs: dict) -> dict:
         if not self.api_key:
-            raise OpenAIError("OPENAI_API_KEY is not set")
+            raise OpenAIError(f"{self.provider}: no API key set")
+        headers = {"api-key": self.api_key} if self.auth == "api-key" else {"Authorization": f"Bearer {self.api_key}"}
         for attempt in range(3):
-            r = requests.post(url, headers={"Authorization": f"Bearer {self.api_key}"}, timeout=self.timeout, **kwargs)
+            r = requests.post(url, headers=headers, timeout=self.timeout, **kwargs)
             if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
                 time.sleep(2 ** attempt)
                 continue
             if not r.ok:
-                raise OpenAIError(f"OpenAI {r.status_code}: {r.text[:500]}")
+                raise OpenAIError(f"{self.provider} {r.status_code}: {r.text[:500]}")
             return r.json()
         raise OpenAIError("unreachable")
 
     def _call(self, path: str, kwargs: dict, attempt: int = 0) -> dict:
         """`attempt` only salts the cache key, so a retry is a real new request, not the cached bad answer."""
-        url = f"{BASE_URL}/{path}"
+        url = f"{self.base_url}/{path}"
         cache_file = None
         if self.cache_dir:
-            h = hashlib.sha256(f"{path}|{attempt}|".encode())
+            h = hashlib.sha256(f"{self.base_url}|{path}|{attempt}|".encode() if self.provider != "openai"
+                               else f"{path}|{attempt}|".encode())
             h.update(json.dumps(kwargs.get("json") or kwargs.get("data"), sort_keys=True).encode())
             for _, (_, data, _) in kwargs.get("files", []):
                 h.update(data)
@@ -97,7 +105,7 @@ class OpenAIClient:
 
     def _log(self, path: str, kwargs: dict, resp: dict, cached: bool) -> None:
         model = (kwargs.get("json") or kwargs.get("data") or {}).get("model", "?")
-        self.usage.append(usage.record("openai", model, path, usage.from_openai(resp, path), cached, self._prices))
+        self.usage.append(usage.record(self.provider, model, path, usage.from_openai(resp, path), cached, self._prices))
 
     def _image(self, resp: dict, mode: str = "RGB") -> Image.Image:
         for item in resp.get("data", []):

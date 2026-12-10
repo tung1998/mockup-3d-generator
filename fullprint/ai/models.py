@@ -19,7 +19,8 @@ TTL = 600  # seconds a fetched list is reused
 # provider -> (quality levels of its photo edits, cheapest first; the default). Gemini: output resolution,
 # OpenAI: gpt-image `quality` (lower = fewer image tokens billed). Codex has none.
 QUALITIES = {"gemini": (["1K", "2K", "4K"], "2K"), "openai": (["low", "medium", "high"], "high"),
-             "fal": (["1K", "2K", "4K"], "2K")}
+             "fal": (["1K", "2K", "4K"], "2K"), "azure": (["low", "medium", "high"], "high"),
+             "compat": (["low", "medium", "high"], "high"), "openrouter": (["low", "medium", "high"], "")}
 MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/\-]{0,99}$")  # fal ids have slashes: fal-ai/nano-banana/edit
 FAL_MODELS = ["fal-ai/bytedance/seedream/v4/edit", "fal-ai/flux-pro/kontext", "fal-ai/nano-banana-pro/edit",
               "fal-ai/nano-banana/edit"]
@@ -32,9 +33,12 @@ def aspect_ratios(provider: str, model: str | None = None) -> list[str]:
     """The width:height shapes a photo generated from a prompt can take with `provider`'s image `model` (None:
     its default), tallest first. Codex draws with its own tool: no shape to pick."""
     from fullprint.ai.gemini import ASPECT_RATIOS
-    if provider == "openai":
+    if provider in ("openai", "azure", "compat"):
         from fullprint.ai.openai import SIZES
         ratios = [_ratio(w, h) for w, h in SIZES]
+    elif provider == "openrouter":
+        from fullprint.ai.openrouter import RATIOS
+        ratios = list(RATIOS)
     elif provider == "fal":
         from fullprint.ai.fal import _ratios
         ratios = list(_ratios(model or default_model("fal")))
@@ -98,6 +102,34 @@ def _openai(getter: Getter) -> list[str]:
     return sorted(m["id"] for m in resp.get("data", []) if m.get("id", "").startswith("gpt-image"))
 
 
+def _openrouter(getter: Getter) -> list[str]:
+    from fullprint.ai.openrouter import BASE_URL
+    key = os.environ.get("OPENROUTER_API_KEY")
+    if not key:
+        raise RuntimeError("OPENROUTER_API_KEY is not set")
+    resp = getter(f"{BASE_URL}/models?output_modalities=image", {"Authorization": f"Bearer {key}"})
+    return sorted(m["id"] for m in resp.get("data", []) if m.get("id"))
+
+
+def _azure(getter: Getter) -> list[str]:
+    """The key reaches the resource (its v1 model list); the model to call is a DEPLOYMENT name, typed by hand."""
+    from fullprint.ai import azure_base
+    key, url = os.environ.get("AZURE_OPENAI_API_KEY"), os.environ.get("AZURE_OPENAI_ENDPOINT")
+    if not key or not url:
+        raise RuntimeError("AZURE_OPENAI_ENDPOINT / AZURE_OPENAI_API_KEY is not set")
+    resp = getter(f"{azure_base()}/models", {"api-key": key})
+    return sorted(m["id"] for m in resp.get("data", []) if "image" in str(m.get("id", "")))
+
+
+def _compat(getter: Getter) -> list[str]:
+    from fullprint.ai import compat_base
+    if not os.environ.get("OPENAI_COMPAT_BASE_URL"):
+        raise RuntimeError("OPENAI_COMPAT_BASE_URL is not set")
+    key = os.environ.get("OPENAI_COMPAT_API_KEY")
+    resp = getter(f"{compat_base()}/models", {"Authorization": f"Bearer {key}"} if key else {})
+    return sorted(m["id"] for m in resp.get("data", []) if m.get("id"))
+
+
 def _fal(getter: Getter) -> list[str]:
     if not os.environ.get("FAL_KEY"):
         raise RuntimeError("FAL_KEY is not set")
@@ -114,6 +146,14 @@ def default_model(provider: str) -> str | None:
     if provider == "fal":
         from fullprint.ai.fal import IMAGE_MODEL
         return os.environ.get("FAL_IMAGE_MODEL") or IMAGE_MODEL
+    if provider == "openrouter":
+        from fullprint.ai.openrouter import IMAGE_MODEL
+        return os.environ.get("OPENROUTER_IMAGE_MODEL") or IMAGE_MODEL
+    if provider == "azure":
+        from fullprint.ai.openai import IMAGE_MODEL
+        return os.environ.get("AZURE_OPENAI_DEPLOYMENT") or IMAGE_MODEL
+    if provider == "compat":
+        return os.environ.get("OPENAI_COMPAT_MODEL") or None
     return None
 
 
@@ -129,7 +169,8 @@ def image_models(provider: str, getter: Getter | None = None, refresh: bool = Fa
     default = default_model(provider)
     levels, level = QUALITIES.get(provider, ([], None))
     out = {"default": default, "models": [], "error": None, "qualities": levels, "default_quality": level}
-    fetch = {"gemini": _gemini, "openai": _openai, "fal": _fal}.get(provider)
+    fetch = {"gemini": _gemini, "openai": _openai, "fal": _fal, "openrouter": _openrouter, "azure": _azure,
+             "compat": _compat}.get(provider)
     if fetch is None:
         out["error"] = "Codex không có danh sách model ảnh (tự vẽ bằng công cụ của nó)"
         return out

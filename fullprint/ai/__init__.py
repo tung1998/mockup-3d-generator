@@ -9,7 +9,13 @@ import cv2
 import numpy as np
 from PIL import Image
 
-KEYS = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "fal": "FAL_KEY"}
+KEYS = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "fal": "FAL_KEY",
+        "openrouter": "OPENROUTER_API_KEY",      # one key, many image models (Seedream, Flux, gpt-image, Gemini...)
+        "azure": "AZURE_OPENAI_API_KEY",         # a company's Azure OpenAI gpt-image deployment
+        "compat": "OPENAI_COMPAT_API_KEY"}       # any server speaking OpenAI's /v1/images (LiteLLM, LocalAI...)
+URLS = {"azure": "AZURE_OPENAI_ENDPOINT",        # https://<resource>.openai.azure.com
+        "compat": "OPENAI_COMPAT_BASE_URL"}      # http(s)://host[:port]/v1
+KEY_OPTIONAL = ("compat",)                       # a local server may take no key
 IMAGE_PROVIDERS = tuple(KEYS)
 PROVIDERS = (*KEYS, "codex")
 
@@ -46,7 +52,21 @@ def crop_back(out: Image.Image, padded: Image.Image, box, size) -> Image.Image:
 def available() -> dict[str, bool]:
     """provider -> whether it can run (API key set / Codex CLI installed and signed in)."""
     from fullprint.ai.codex import ready
-    return {**{name: bool(os.environ.get(key)) for name, key in KEYS.items()}, "codex": ready()}
+    return {**{name: _ready(name) for name in KEYS}, "codex": ready()}
+
+
+def _ready(name: str) -> bool:
+    has_key = bool(os.environ.get(KEYS[name])) or name in KEY_OPTIONAL
+    return has_key and (name not in URLS or bool(os.environ.get(URLS[name])))
+
+
+def azure_base() -> str:
+    """Azure OpenAI's v1 API under the resource's endpoint (model = the deployment's name)."""
+    return os.environ.get(URLS["azure"], "").rstrip("/").removesuffix("/openai/v1") + "/openai/v1"
+
+
+def compat_base() -> str:
+    return os.environ.get(URLS["compat"], "").rstrip("/")
 
 
 def image_provider_for_codex() -> str | None:
@@ -66,6 +86,20 @@ def make_client(name: str, image_model: str | None = None, image_quality: str | 
         from fullprint.ai.gemini import IMAGE_MODEL, IMAGE_SIZE, GeminiClient
         return GeminiClient(cache_dir=Path(".cache/gemini"), image_model=image_model or IMAGE_MODEL,
                             image_size=image_quality or IMAGE_SIZE)
+    if name in ("azure", "compat"):  # OpenAI's image API at another address
+        from fullprint.ai.openai import QUALITY, OpenAIClient
+        if name == "azure":
+            return OpenAIClient(api_key=os.environ.get(KEYS["azure"]), base_url=azure_base(), auth="api-key",
+                                provider="azure", cache_dir=Path(".cache/azure"),
+                                image_model=image_model or os.environ.get("AZURE_OPENAI_DEPLOYMENT") or None,
+                                quality=image_quality or QUALITY)
+        return OpenAIClient(api_key=os.environ.get(KEYS["compat"]) or "none", base_url=compat_base(),
+                            provider="compat", cache_dir=Path(".cache/compat"),
+                            image_model=image_model or os.environ.get("OPENAI_COMPAT_MODEL") or None,
+                            quality=image_quality or QUALITY)
+    if name == "openrouter":
+        from fullprint.ai.openrouter import OpenRouterClient
+        return OpenRouterClient(cache_dir=Path(".cache/openrouter"), image_model=image_model, quality=image_quality)
     if name == "fal":
         from fullprint.ai.fal import IMAGE_SIZE, FalClient
         return FalClient(cache_dir=Path(".cache/fal"), image_model=image_model, image_size=image_quality or IMAGE_SIZE)

@@ -66,8 +66,9 @@ def load(root: Path) -> dict:
 def save(root: Path, body: dict) -> dict:
     s = _merge(load(root), body or {})
     a = s["agent"]
-    if s["image"]["provider"] not in ("codex", "gemini", "openai", "fal"):
-        raise ValueError("image.provider: codex | gemini | openai | fal")
+    from fullprint.ai import PROVIDERS
+    if s["image"]["provider"] not in PROVIDERS:
+        raise ValueError(f"image.provider: {' | '.join(PROVIDERS)}")
     if a["runner"] not in RUNNERS:
         raise ValueError(f"agent.runner: {' | '.join(RUNNERS)}")
     if a["auth"] not in ("subscription", "api_key"):

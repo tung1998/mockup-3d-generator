@@ -5,8 +5,9 @@
   python scripts/mockup_round.py done '<json>' | -       -> appends the round's result to the log, prints verdict
 
 State: <root>/_rounds/state.json. The loop stops when <root>/_rounds/STOP exists.
-A new photo is drawn white first, then printed by an edit of it (the white one becomes step 1's white.png
-always: the agent never runs step 1 on a generated mockup). It varies garment kind, print, pose, view, background and model (seeded by the round, so a rerun
+A new photo is drawn WHITE and stays white (the person's rule, 2026-12-10): it is original.png, image.png and
+step 1's white.png at once, no printed edit; the print comes later from step 4's designs. Only an uploaded photo
+is normalised by step 1. It varies garment kind, print, pose, view, background and model (seeded by the round, so a rerun
 of the same round asks for the same picture); its id is gen<round, 4 digits><6 hex>.
 A clean copy keeps only the photo (original.png, image.png, template.json without layers / seams / light);
 its id is <first 4 chars of the source>c0de<round, 4 digits> so it shows in the app.
@@ -75,34 +76,6 @@ def white_prompt(s: dict) -> str:
             "soft light with real fabric folds and shadows, sharp focus, no text, no watermark, no other people.")
 
 
-def print_prompt(s: dict) -> str:
-    """Edit of the white photo: the print goes on, nothing else moves."""
-    return (f"Edit this photo: the white {s['kind']} becomes a cut-and-sew all-over print, every panel (body, "
-            f"sleeves{', hood' if s['kind'] == 'hoodie' else ''}) printed edge to edge with {s['print']}; the print "
-            "breaks at the sewn seams like a real sewn garment and follows every fold, with the same light and "
-            "shadows. Keep EVERYTHING else exactly as it is: the person, pose, hands, hair, garment outline and "
-            "size, seams, folds, background, framing and picture size. No text, no logo, no watermark.")
-
-
-def line_up(photo: Image.Image, white: Image.Image) -> tuple[bool, Image.Image | None, dict]:
-    """The white photo moved onto the printed one with step 1's own check (normalize.align, then its fallbacks)."""
-    import cv2
-    import numpy as np
-    from fullprint.steps.normalize import FALLBACKS, align
-    white = white.convert("RGB").resize(photo.size, Image.LANCZOS)
-    ok, warp, info = align(photo, white)
-    for fallback in FALLBACKS:
-        if ok:
-            break
-        ok, warp, more = fallback(photo, white)
-        info = {**info, **{f"fallback_{k}": v for k, v in more.items()}}
-    if not ok:
-        return False, None, info
-    moved = cv2.warpAffine(np.asarray(white), warp, photo.size, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                           borderMode=cv2.BORDER_REPLICATE)
-    return True, Image.fromarray(moved), info
-
-
 def _white_ok(tid: str) -> dict:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:8090/templates/{tid}/scores/white", timeout=120) as f:
@@ -113,36 +86,32 @@ def _white_ok(tid: str) -> dict:
 
 
 def generate_photo(root: Path, rnd: int) -> dict:
-    """Codex (0đ, never a paid image provider) draws the white garment first, then prints on it: the printed photo
-    is the mockup (original.png), the white one is step 1's white.png (save_white), always."""
+    """Codex (0đ, never a paid image provider) draws the garment in plain white: that picture is the mockup's photo
+    (original.png, image.png) AND step 1's white.png. No printed version (the person, 2026-12-10: a generated
+    photo starts white, only an uploaded one is normalised)."""
     from fullprint.ai.codex import CodexClient
     spec = photo_spec(rnd)
     client = CodexClient(cache_dir=Path(".cache/codex"))
     white = client.generate_image(white_prompt(spec)).convert("RGB")
-    img = client.edit_image(white, print_prompt(spec)).convert("RGB")
     new_id = f"gen{rnd:04d}{uuid.uuid4().hex[:6]}"
     d = root / "templates" / new_id
     d.mkdir(parents=True)
-    img.save(d / "original.png")
-    img.save(d / "image.png")
-    name = f"[Lặp {rnd}] Ảnh mới: {spec['kind']}, {spec['print']}, {spec['view'].split(',')[0]}"
+    write_white_photo(d, white)
+    name = f"[Lặp {rnd}] Ảnh mới: {spec['kind']}, áo trắng, {spec['view'].split(',')[0]}"
     (d / "template.json").write_text(json.dumps(
         {"id": new_id, "name": name, "image": "image.png", "unit": "cm", "pxPerUnit": 14.5, "layers": [],
          "seams": [], "printKind": spec["kind"]}, ensure_ascii=False))
-    (d / "photo_spec.json").write_text(json.dumps(
-        {**spec, "white_prompt": white_prompt(spec), "prompt": print_prompt(spec)}, ensure_ascii=False))
-    white.save(d / "white_drawn.png")  # as drawn, before lining up (to look at when step 1 is not skipped)
-    step1 = save_white(d, img, white)
+    (d / "photo_spec.json").write_text(json.dumps({**spec, "white_prompt": white_prompt(spec)}, ensure_ascii=False))
+    step1 = {"white_is_original": True}
     step1.update(_white_ok(new_id))  # reported only: the white photo is never dropped nor drawn again
-    return {"id": new_id, "name": name, "spec": spec, "size": list(img.size), "white_ready": True, "step1": step1}
+    return {"id": new_id, "name": name, "spec": spec, "size": list(white.size), "white_ready": True, "step1": step1}
 
 
-def save_white(d: Path, img: Image.Image, white: Image.Image) -> dict:
-    """The white photo Codex drew first IS step 1's white.png (the person's rule, 2026-12-09: no step 1 for a
-    generated mockup): lined up onto the printed edit when step 1's own check can, else as drawn at its size."""
-    ok, moved, info = line_up(img, white)
-    (moved if ok else white.convert("RGB").resize(img.size, Image.LANCZOS)).save(d / "white.png")
-    return {"lined_up": ok, "align": {k: v for k, v in info.items() if isinstance(v, (int, float, bool))}}
+def write_white_photo(d: Path, white: Image.Image) -> None:
+    """One white picture is the photo and step 1's result: original.png = image.png = white.png."""
+    white = white.convert("RGB")
+    for name in ("original.png", "image.png", "white.png"):
+        white.save(d / name)
 
 
 def _scores(tid: str) -> dict:

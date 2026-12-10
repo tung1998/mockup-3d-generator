@@ -185,7 +185,7 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
         except ValueError:
             b = {}
         b = b or {}
-        return await call(lambda: svc(request).auto_job(template_id, str(b.get("provider", "codex")),
+        return await call(lambda: svc(request).auto_job(template_id, str(b.get("provider") or ""),
                                                         int(b.get("reviewRounds", 0)), bool(b.get("publish", True)),
                                                         method=str(b.get("method", "paint")),
                                                         whiten=bool(b.get("whiten", True))))

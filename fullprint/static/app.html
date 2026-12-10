@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Mockup in toàn thân</title>
+<link rel="icon" href="data:,">
 <style>
   /* Design tokens: ONE dark, pro workspace for the whole product. pixels.html carries the same values (keep them in
      sync). Text on a fill passes 4.5:1: white on --acc-btn / --ok-btn; --dim only on --panel / --bar / --bg. */
@@ -84,6 +85,8 @@
   figcaption { font-size: var(--fs-sm); color: var(--dim); margin-bottom: 6px; display: flex; justify-content: space-between; gap: 8px; }
   .links a { margin-right: 12px; }
   /* list page: the same bar as the editor's top bar, cards on the same panel colour */
+  #listPage .topnav { margin-left: auto; display: flex; gap: 18px; } #listPage .topnav a { white-space: nowrap; }
+  #pg > p.note:first-child { padding-right: 250px; }  /* room for the step's score pill (top right) */
   #listPage header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-height: 52px; padding: 10px 24px;
     background: var(--bar); border-bottom: 1px solid var(--line); }
   #listPage h1 { font-size: var(--fs-lg); margin: 0; }
@@ -239,7 +242,8 @@
   .w4status { grid-area: status; display: flex; align-items: center; gap: 12px; padding: 0 10px; background: var(--bar); border-top: 1px solid var(--line); color: var(--dim); font-size: var(--fs-xs); }
   /* the setup page */
   #rulesPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 1200px; }
-  #rulesPage header { display: flex; gap: 12px; align-items: center; } #rulesPage h2 { margin: 0; font-size: 18px; }
+  #rulesPage header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; } #rulesPage header a, #rulesPage h2 { white-space: nowrap; }
+  #rulesPage header .small { flex-basis: 100%; } #rulesPage h2 { margin: 0; font-size: 18px; }
   .rl table { width: 100%; border-collapse: collapse; } .rl td, .rl th { border-bottom: 1px solid #333; padding: 6px; vertical-align: top; text-align: left; }
   .rl textarea { width: 100%; font-size: 12px; box-sizing: border-box; } .rl tr.off textarea { opacity: .5; }
   .rl .meta { font-size: 11px; opacity: .7; white-space: nowrap; }
@@ -251,6 +255,17 @@
   .su code { font-family: var(--mono); font-size: var(--fs-sm); color: var(--txt); }
   .okv { color: var(--ok); } .errv { color: var(--err); }
   #agentBox { margin-bottom: 4px; }
+  .su .sut td { padding: 4px 10px 4px 0; vertical-align: middle; } .su .sut td:first-child { white-space: nowrap; color: var(--txt-2); }
+  .su { max-width: 640px; } .su section { display: flex; flex-direction: column; gap: 6px; } .su h3 { margin: 0; font-size: 16px; }
+  .su section > .small { margin: 0 0 4px; }
+  .su .suopt { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border: 1px solid var(--line-2); border-radius: var(--r-2); cursor: pointer; }
+  .su .suopt:has(input:checked) { border-color: var(--acc); background: var(--panel); }
+  .su .supane { display: flex; flex-direction: column; gap: 8px; margin: 0 0 4px 34px; padding: 4px 0 8px; }
+  .su .supane label { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 4px; color: var(--txt-2); }
+  .su .supane input:not([type=radio]), .su .supane select { width: 100%; max-width: 420px; } .su .supane > .small { margin: 0; }
+  .su .sumore { align-self: flex-start; background: none; border: none; color: var(--link, var(--acc)); padding: 2px 0; cursor: pointer; }
+  .su .suhow ol { margin: 6px 0; padding-left: 20px; line-height: 1.9; } .su .suhow code { background: var(--field); padding: 2px 6px; border-radius: var(--r-1); user-select: all; }
+  .su details { margin-top: 10px; } .su details summary { cursor: pointer; color: var(--txt-2); }
   /* the design manager */
   .dmws { height: calc(100vh - 120px); }
   .dmws .w4opts input[type=text], .dmws .w4opts input:not([type]) { background: var(--field); border: 1px solid var(--line-2); border-radius: var(--r-1); height: var(--h-ctl); padding: 0 6px; color: var(--txt); font: inherit; }
@@ -273,14 +288,8 @@
 </head>
 <body>
 <div id="listPage">
-  <header><h1>Mockup in toàn thân</h1><span class="small">mỗi ảnh áo là một mẫu: AI tách áo thành từng lớp để thiết kế lên</span>
-    <a href="#/designs" style="margin-left:16px">🎨 Quản lý design</a>
-    <a href="#/rules" style="margin-left:12px">📋 Quy tắc prompt</a>
-    <a href="#/setup" style="margin-left:12px">⚙ Cài đặt</a>
-    <span style="margin-left:auto" id="cfgbox">
-      Mã đăng nhập <input id="token" size="12" placeholder="(chạy riêng: bỏ trống)">
-      AI <select id="provider"><option>codex</option><option>gemini</option><option>openai</option></select>
-      tự kiểm tra <input type="number" id="rounds" value="1" min="0" max="3" style="width:40px"> lần</span></header>
+  <header><h1>Mockup in toàn thân</h1><span class="small">mỗi ảnh áo là một mẫu: AI tách áo thành từng mảnh để in design lên</span>
+    <nav class="topnav"><a href="#/designs">Quản lý design</a><a href="#/rules">Quy tắc prompt</a><a href="#/setup">⚙ Cài đặt</a></nav></header>
   <div class="grid" id="grid">
     <div id="drop" tabindex="0" role="button"><b>＋ Tải ảnh áo</b><span class="small">bấm hoặc kéo ảnh vào đây<br>AI tự dựng mẫu (1–3 phút)</span>
       <input type="file" id="file" accept="image/*" hidden></div>
@@ -316,11 +325,12 @@ const $ = id => document.getElementById(id);
 const API = location.pathname.replace(/\/app\/?$/, '');
 const PIECE_VI = {F: 'Thân trước', B: 'Thân sau', L: 'Tay trái (người mặc)', R: 'Tay phải (người mặc)', collar: 'Cổ', cuff: 'Bo tay',
   hem: 'Bo gấu', hood: 'Mũ', pocket: 'Túi', cuffL: 'Bo tay trái', cuffR: 'Bo tay phải'};
-['token', 'provider', 'rounds'].forEach(k => { if (localStorage['aop_' + k]) $(k).value = localStorage['aop_' + k];
-  $(k).onchange = () => localStorage['aop_' + k] = $(k).value; });
+// kept in this browser, set on the setup page (Nâng cao): the server's access code, and AI review rounds of a build
+const LOCAL = {get token() { return localStorage.aop_token || ''; }, get rounds() { return +(localStorage.aop_rounds ?? 1); }};
+const autoBody = () => ({reviewRounds: LOCAL.rounds});  // no provider: the server uses the setup page's choice
 async function api(method, path, body, raw) {
   const h = {};
-  if ($('token').value) h.Authorization = 'Bearer ' + $('token').value;
+  if (LOCAL.token) h.Authorization = 'Bearer ' + LOCAL.token;
   if (body !== undefined) h['Content-Type'] = 'application/json';
   const r = await fetch(API + path, {method, headers: h, body: body === undefined ? undefined : JSON.stringify(body)});
   if (raw && r.ok) return r;
@@ -373,8 +383,10 @@ const thumbs = {};
 async function loadRuns() { runs = await api('GET', '/templates'); }
 async function showList() {
   $('listPage').hidden = false; $('detailPage').hidden = true; $('designsPage').hidden = true; $('setupPage').hidden = true; $('rulesPage').hidden = true; cur = null;
-  await loadRuns();
-  const g = $('grid'); g.querySelectorAll('.card').forEach(c => c.remove());
+  const g = $('grid');
+  if (!g.querySelector('.card')) g.insertAdjacentHTML('beforeend', '<p class="note" id="listWait"><span class="spinner"></span> Đang tải danh sách…</p>');
+  try { await loadRuns(); } finally { $('listWait')?.remove(); }
+  g.querySelectorAll('.card').forEach(c => c.remove());
   for (const r of runs) {
     const c = document.createElement('div'); c.className = 'card'; c.dataset.id = r.id;
     c.innerHTML = `<img data-thumb="${r.id}" src="${thumbs[r.id] || ''}"><div class="meta"><div class="t">${r.name || r.id}</div>
@@ -393,7 +405,7 @@ async function upload(f) {
   try {
     const name = f.name.replace(/\.[^.]+$/, '').slice(0, 40);
     const r = await api('POST', '/templates', {imageUrl: await fileUrl(f), name});
-    await api('POST', `/templates/${r.id}/auto`, {provider: $('provider').value, reviewRounds: +$('rounds').value});
+    await api('POST', `/templates/${r.id}/auto`, autoBody());
     location.hash = `#/t/${r.id}`;
   } catch (e) { alert('Không tải được ảnh: ' + e.message); }
 }
@@ -444,7 +456,7 @@ async function openDetail(id, step) {
   $('dfoot').innerHTML = `<div id="agentBox"></div><a href="#" id="again">AI dựng lại từ đầu</a> · mã ${r.id}${r.published ? ' · bản v' + r.published : ''}`;
   agentFoot(id); chatOpen(id);
   $('again').onclick = async e => { e.preventDefault(); if (!confirm('AI dựng lại mẫu này từ đầu (mất các chỉnh sửa tay)?')) return;
-    await api('POST', `/templates/${id}/auto`, {provider: $('provider').value, reviewRounds: +$('rounds').value}); location.hash = `#/t/${id}`; };
+    await api('POST', `/templates/${id}/auto`, autoBody()); location.hash = `#/t/${id}`; };
   if (same) return;
   onSaved = null; onSelected = null;
   const a = r.auto || {};
@@ -476,8 +488,8 @@ async function showRules(openPart) {
   try { D = await api('GET', '/prompt-rules'); } catch (e) { pg.innerHTML = `<p class="note err-note">${e.message}</p>`; return; }
   const when = t => t ? new Date(t * 1000).toLocaleString('vi-VN', {dateStyle: 'short', timeStyle: 'short'}) : '';
   const sec = P => { const rows = D.rows.filter(r => r.part === P.key);
-    return `<section class="panel stack rl" data-part="${P.key}"><h3>${esc(P.name)} <span class="small">${rows.filter(r => r.on !== false).length}/${rows.length} dòng đang bật · nối vào ${esc(P.where)}</span></h3>
-      <table><thead><tr><th style="width:44px">Bật</th><th>Quy tắc gửi model ảnh (tiếng Anh, ngắn)</th><th style="width:28%">Ghi chú: lỗi gặp ở đâu</th><th style="width:120px"></th></tr></thead><tbody>
+    return `<section class="panel stack rl" data-part="${P.key}"><h3>${esc(P.name)} <span class="small">${rows.filter(r => r.on !== false).length}/${rows.length} dòng đang bật</span></h3>
+      <table><thead><tr><th style="width:44px">Bật</th><th>Câu dặn AI vẽ ảnh (tiếng Anh, ngắn)</th><th style="width:28%">Ghi chú: lỗi gặp ở đâu</th><th style="width:120px"></th></tr></thead><tbody>
       ${rows.map(r => `<tr data-id="${r.id}" class="${r.on === false ? 'off' : ''}">
         <td><input type="checkbox" data-k="on" ${r.on === false ? '' : 'checked'}></td>
         <td><textarea rows="3" data-k="text">${esc(r.text)}</textarea></td>
@@ -490,7 +502,7 @@ async function showRules(openPart) {
       <details ${openPart === P.key ? 'open' : ''}><summary class="small">Prompt sẽ gửi (gốc + các dòng đang bật)</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(P.prompt)}</pre></details>
     </section>`; };
   pg.innerHTML = `<header><a href="#/">← Danh sách mẫu</a><h2>Quy tắc prompt</h2>
-    <span class="small">Mỗi dòng là một lỗi ảnh AI đã mắc và quy tắc chặn nó; dòng đang bật được nối vào prompt của phần đó ở lần tạo ảnh sau (mọi mẫu). Agent cũng tự thêm dòng sau khi soát ảnh.</span></header>
+    <span class="small">Mỗi dòng là một lỗi AI vẽ ảnh từng mắc và câu dặn để tránh lỗi đó. Dòng đang bật sẽ được gửi kèm ở lần tạo ảnh sau, cho mọi mẫu. Agent cũng tự thêm dòng sau khi soát ảnh.</span></header>
     ${D.parts.map(sec).join('')}`;
   pg.querySelectorAll('section[data-part]').forEach(secEl => secEl.addEventListener('click', async e => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
@@ -518,11 +530,19 @@ async function showRules(openPart) {
 }
 
 // ---------------------------------------------------------------------------------------------- the setup page
-// who does what in a build: the image model draws (steps 1, 2), the agent (Claude Code CLI with the project skills)
-// looks, redoes, fixes and fits each piece's grid; the code only measures (GET|PUT /settings)
+// two questions a newcomer can answer: what draws the pictures, and who fixes the mockups. Picking an answer shows
+// only what that answer needs (a key to paste, or the two commands to install and sign in a CLI) and a "Kiểm tra"
+// button (saves what is typed, checks it, free). Everything else sits in "Nâng cao". GET|PUT /settings.
 const AGENT_STEP_VI = {white: '1. Ảnh trắng', split: '2. Tách mảnh', grid: '3. Ghép lưới'};
+const SETUP_IMG = {codex: 'Codex', openai: 'OpenAI', gemini: 'Google Gemini', openrouter: 'OpenRouter',
+  fal: 'fal.ai', azure: 'Azure OpenAI', compat: 'Máy chủ riêng (tương thích OpenAI)'};
+const SETUP_IMG_HINT = {codex: 'miễn phí nếu có tài khoản ChatGPT · khuyên dùng', openai: 'trả tiền theo lượt, cần API key',
+  gemini: 'trả tiền theo lượt, có hạn mức dùng thử', openrouter: 'một key dùng được nhiều model', fal: 'trả tiền theo lượt, cần API key',
+  azure: 'cho công ty dùng Azure', compat: 'LiteLLM, LocalAI…'};
+const SETUP_KEY_URL = {openai: 'https://platform.openai.com/api-keys', gemini: 'https://aistudio.google.com/apikey',
+  openrouter: 'https://openrouter.ai/keys', fal: 'https://fal.ai/dashboard/keys'};
 async function showSetup() {
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"})[c]);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"})[c]);
   $('listPage').hidden = true; $('detailPage').hidden = true; $('designsPage').hidden = true; $('rulesPage').hidden = true; cur = null;
   const pg = $('setupPage'); pg.hidden = false;
   pg.innerHTML = '<p class="note"><span class="spinner"></span> Đang tải…</p>';
@@ -530,95 +550,93 @@ async function showSetup() {
   try { [S, st] = await Promise.all([api('GET', '/settings'), api('GET', '/settings/status')]); }
   catch (e) { pg.innerHTML = `<p class="note err-note">${e.message}</p>`; return; }
   const ok = b => b ? '<span class="okv">✓</span>' : '<span class="errv">✗</span>';
-  const prov = ['codex', 'gemini', 'openai', 'fal'];
-  const KEY_VI = {gemini: 'Gemini (ảnh)', openai: 'OpenAI (ảnh)', fal: 'fal.ai (ảnh)', anthropic: 'Anthropic (agent Claude qua API)'};
-  const cx = st.codex || {}, keys = st.keys || {};
-  const keyRow = k => { const v = keys[k] || {};
-    return `<div class="row"><span style="min-width:220px">${KEY_VI[k]}</span>
-      <input type="password" id="suKey_${k}" size="34" autocomplete="off" placeholder="${v.set ? `đã đặt ${esc(v.hint)} (${v.source === 'page' ? 'trang này' : 'biến môi trường'}) — gõ để thay` : 'dán API key'}">
-      ${ok(v.set)} ${v.source === 'page' ? `<button data-clear="${k}" class="small">Xoá</button>` : ''}
-      <button data-test="${k}">Thử</button> <span class="small" id="suT_${k}"></span></div>`; };
-  pg.innerHTML = `<header><a href="#/">← Danh sách mẫu</a><h2>Cài đặt</h2><span class="sp" style="flex:1"></span>
-      <span class="small" id="suMsg"></span><button id="suSave" class="primary">Lưu cài đặt</button></header>
+  const cx = st.codex || {}, keys = st.keys || {}, claude = st.claude || {}, ca = claude.auth || {};
+  const key = k => { const v = keys[k] || {};
+    return `<input type="password" data-secret="${k}" autocomplete="off" placeholder="${v.set ? 'đã lưu ' + esc(v.hint) + ' · dán key mới để đổi' : 'dán API key vào đây'}">`; };
+  const url = (k, ph) => `<input data-secret="${k}" value="${esc((keys[k] || {}).value || '')}" placeholder="${ph}">`;
+  const test = name => `<div class="sutest"><button data-test="${name}">Kiểm tra</button> <span class="res"></span></div>`;
+  // a CLI: ready, or the two commands to run in a terminal
+  const cli = (name, ready, path, install, login, who) => `<div class="suhow">${ready
+    ? `${ok(true)} ${name} đã sẵn sàng${who ? ' (' + esc(who) + ')' : ''}.`
+    : `Mở Terminal và chạy lần lượt:<ol>${path ? '' : `<li>Cài: <code>${install}</code></li>`}<li>Đăng nhập: <code>${login}</code></li></ol>Xong thì bấm Kiểm tra.`}</div>`;
+  const imgHow = {
+    codex: cli('Codex', cx.path && cx.logged_in, cx.path, 'npm i -g @openai/codex', 'codex login', cx.login) + test('codex'),
+    azure: `<label>Địa chỉ ${url('azure_endpoint', 'https://<tên>.openai.azure.com')}</label><label>API key ${key('azure')}</label>
+      <label>Tên deployment <input id="suAzDep" placeholder="vd. gpt-image-1"></label>${test('azure')}`,
+    compat: `<label>Địa chỉ ${url('compat_base_url', 'http://localhost:4000/v1')}</label><label>API key (nếu có) ${key('compat')}</label>${test('compat')}`};
+  for (const k of ['openai', 'gemini', 'openrouter', 'fal'])
+    imgHow[k] = `<label>API key ${key(k)}</label><p class="small">Chưa có key? Lấy ở <a href="${SETUP_KEY_URL[k]}" target="_blank" rel="noopener">${SETUP_KEY_URL[k].replace('https://', '')}</a></p>${test(k)}`;
+  const AG = {'claude-cli': ['Claude', 'khuyên dùng · dùng gói Claude Pro/Max'], 'codex-cli': ['Codex', 'dùng tài khoản ChatGPT'],
+    none: ['Không dùng', 'tự sửa bằng tay trong app']};
+  const dirs = claude.config_dirs || [];
+  const agHow = {
+    'claude-cli': cli('Claude', claude.path && ca.logged_in, claude.path, 'npm i -g @anthropic-ai/claude-code', 'claude', '')
+      + (dirs.length > 1 ? `<label>Tài khoản Claude <select id="suCfg"><option value="">~/.claude</option>${dirs.slice(1).map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select></label>` : '') + test('claude'),
+    'codex-cli': cli('Codex', cx.path && cx.logged_in, cx.path, 'npm i -g @openai/codex', 'codex login', cx.login) + test('codex'),
+    none: '<div class="suhow">Mockup vẫn tạo được; phần soát và sửa bạn tự làm.</div>'};
+  const radios = (name, opts, hint) => Object.entries(opts).map(([k, v]) => `<label class="suopt"><input type="radio" name="${name}" value="${k}">
+    <span><b>${esc(Array.isArray(v) ? v[0] : v)}</b> <span class="small">${esc(Array.isArray(v) ? v[1] : hint[k])}</span></span></label>
+    <div class="supane" data-for="${name}:${k}" hidden>${(name === 'img' ? imgHow : agHow)[k]}</div>`).join('');
+  pg.innerHTML = `<header><a href="#/">← Danh sách mẫu</a><h2>Cài đặt</h2></header>
     <div class="su">
-      <section class="panel stack"><h3>Kết nối <span class="small">CLI đăng nhập sẵn trên máy, hoặc API key</span></h3>
-        <p class="note">"Thử" kiểm tra kết nối không tạo ảnh, không tốn tiền (đọc danh sách model / trạng thái đăng nhập). Lưu trước khi thử khi vừa đổi.</p>
-        <h4 style="margin:4px 0">Codex CLI <span class="small">(gói ChatGPT, 0đ) — vẽ ảnh và/hoặc làm agent</span></h4>
-        <div class="row">Lệnh <input id="suCxCmd" size="18" placeholder="codex"> Thư mục đăng nhập (CODEX_HOME) <input id="suCxHome" size="26" placeholder="~/.codex">
-          Model <input id="suCxModel" size="14" placeholder="mặc định của gói"></div>
-        <div class="row small">${ok(cx.path)} ${esc(cx.version || 'không tìm thấy lệnh')} · ${ok(cx.logged_in)} ${esc(cx.login || 'chưa đăng nhập')} · ${esc(cx.home || '')}
-          <button data-test="codex">Thử</button> <span id="suT_codex"></span></div>
-        <p class="note small">Chưa đăng nhập: chạy <code>codex login</code> trên máy chủ (với CODEX_HOME đã chọn).</p>
-        <h4 style="margin:4px 0">Claude Code CLI <span class="small">— làm agent (xem, sửa, ghép lưới)</span></h4>
-        <div class="row">Lệnh <input id="suCmd" size="18"> ${ok(st.claude.path)} <span class="small">${esc(st.claude.version || 'không tìm thấy')}</span></div>
-        <div class="row">Tài khoản (cấu hình CLI) <select id="suCfg"><option value="">~/.claude (mặc định)</option>${(st.claude.config_dirs || []).slice(1).map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>
-          ${ok(st.claude.auth && st.claude.auth.logged_in)} <span class="small">${st.claude.auth && st.claude.auth.logged_in ? `${st.claude.auth.method === 'claude.ai' ? 'gói Claude (subscription)' : esc(st.claude.auth.method || '')} · ${esc(st.claude.auth.config || '')}` : 'chưa đăng nhập'}</span>
-          <button data-test="claude">Thử</button> <span class="small" id="suT_claude"></span></div>
-        <div class="row">Claude tính tiền theo <select id="suAuth"><option value="subscription">gói Claude (bỏ API key)</option><option value="api_key">API key Anthropic (theo token, trả phí)</option></select></div>
-        <h4 style="margin:4px 0">API key <span class="small">lưu ở <code>secrets.json</code> trong thư mục dữ liệu, không gửi lại trình duyệt</span></h4>
-        ${['gemini', 'openai', 'fal', 'anthropic'].map(keyRow).join('')}
-      </section>
-      <section class="panel stack"><h3>Tạo ảnh <span class="small">bước 1 (áo trắng), bước 2 (bản đồ mảnh), ảnh lưới tham chiếu</span></h3>
-        <p class="note">Model ảnh chỉ vẽ ảnh, không quyết định gì. Codex miễn phí (đăng nhập ChatGPT); các nhà khác tính tiền theo lượt.</p>
-        <div class="row">Nhà cung cấp <select id="suImg">${prov.map(p => `<option value="${p}">${p}${p === 'codex' ? ' (0đ, mặc định)' : ' (trả phí)'}</option>`).join('')}</select>
-          <span id="suImgOpt">Model <select id="suImgModel"></select> Chất lượng <select id="suImgQ"></select></span> <span class="small" id="suImgErr"></span></div>
-        <div class="row small">Sẵn sàng: ${prov.map(p => `${p} ${ok(st.image_providers[p])}`).join(' · ')}</div></section>
-      <section class="panel stack"><h3>Agent xem và sửa <span class="small">kiểm tra, chạy lại, sửa mảnh, ghép lưới từng mảnh</span></h3>
-        <p class="note">Agent chạy theo skill của project (<code>fullprint-mockup</code>, <code>fullprint-grid-piece</code>) và chỉ dùng tool MCP của fullprint.
-          Mỗi bước một lần chạy; bước 3 mỗi mảnh một lần chạy. Claude CLI: gói Claude tính vào hạn mức, API key tính theo token. Codex CLI: gói ChatGPT, đọc skill từ file.</p>
-        <div class="row">Người làm <select id="suRunner"><option value="claude-cli">Claude CLI (mặc định)</option><option value="codex-cli">Codex CLI (0đ)</option><option value="none">Tắt: chỉ máy chạy, không ai xem</option></select></div>
-        <div class="row" id="suClaudeModels">Model Claude bước 1, 2 <input id="suModel" size="14" placeholder="mặc định của CLI"> Model ghép lưới từng mảnh <input id="suPModel" size="14"></div>
-        <p class="note small" id="suCodexNote">Codex CLI dùng model ở mục Kết nối cho mọi lần chạy.</p>
-        <div class="row">Số mảnh chạy cùng lúc <input type="number" id="suPar" min="1" max="6" style="width:56px">
-          Giới hạn thời gian mỗi lần <input type="number" id="suTo" min="60" max="7200" style="width:76px"> s
-          Trần chi phí mỗi lần <input type="number" id="suBud" min="0" step="0.1" style="width:66px"> USD <span class="small">(0 = không đặt; chỉ Claude qua API key)</span></div>
-        <div class="row">MCP <input id="suMcp" size="34"></div>
-        <div class="row small">Skill: ${Object.entries(st.skills).map(([k, v]) => `${k} ${ok(v)}`).join(' · ')}</div></section>
-      <section class="panel stack"><h3>Bước 3 <span class="small">ghép lưới</span></h3>
-        <label><input type="checkbox" id="suSnap"> Máy tự kéo đường may vào mép sau khi ghép (130 / 40 / 20 px)</label>
-        <p class="note">Mặc định tắt: agent tự xem và quyết định snap chỗ nào. Bật khi chạy không có agent.</p></section>
+      <section><h3>1. Tạo ảnh bằng gì?</h3><p class="small">Dùng để vẽ áo trắng và chia mảnh áo.</p>${radios('img', SETUP_IMG, SETUP_IMG_HINT)}
+        <button class="sumore" id="suMore">Cách khác (Azure, máy chủ riêng) ▾</button></section>
+      <section><h3>2. Ai soát và sửa mockup?</h3><p class="small">Một trợ lý AI xem kết quả từng bước và tự sửa chỗ sai.</p>${radios('ag', AG, {})}</section>
+      <div class="row"><button id="suSave" class="primary">Lưu cài đặt</button><span id="suMsg"></span></div>
+      <details><summary>Nâng cao (không cần đụng tới)</summary><table class="sut" style="margin-top:6px"><tbody>
+        <tr><td>Model tạo ảnh</td><td><input id="suImgModel" size="24" placeholder="để trống: mặc định"> <span class="small">không dùng cho Codex</span></td></tr>
+        <tr><td>Chất lượng ảnh</td><td><select id="suImgQ"><option value="">mặc định</option>${['low', 'medium', 'high', '1K', '2K', '4K'].map(q => `<option>${q}</option>`).join('')}</select> <span class="small">OpenAI / Azure: low · medium · high; Gemini / fal: 1K · 2K · 4K</span></td></tr>
+        <tr><td>Codex CLI</td><td>lệnh <input id="suCxCmd" size="12" placeholder="codex"> thư mục đăng nhập <input id="suCxHome" size="18" placeholder="~/.codex"> model <input id="suCxModel" size="12" placeholder="mặc định"></td></tr>
+        <tr><td>Claude CLI</td><td>lệnh <input id="suCmd" size="12" placeholder="claude"> model bước 1, 2 <input id="suModel" size="10" placeholder="mặc định"> model từng mảnh <input id="suPModel" size="10" placeholder="sonnet"></td></tr>
+        <tr><td>Claude tính tiền</td><td><select id="suAuth"><option value="subscription">gói Claude</option><option value="api_key">API key Anthropic (theo token)</option></select> ${key('anthropic')} <button data-test="anthropic">Kiểm tra</button> <span class="small res"></span></td></tr>
+        <tr><td>Chạy agent</td><td><input type="number" id="suPar" min="1" max="6" style="width:52px"> mảnh cùng lúc · tối đa <input type="number" id="suTo" min="60" max="7200" style="width:70px"> giây/lần · trần <input type="number" id="suBud" min="0" step="0.1" style="width:60px"> USD/lần <span class="small">(0 = không đặt)</span></td></tr>
+        <tr><td>MCP</td><td><input id="suMcp" size="34"></td></tr>
+        <tr><td>Bước 3</td><td><label><input type="checkbox" id="suRef"> vẽ ảnh lưới tham chiếu</label> <label><input type="checkbox" id="suSnap"> máy tự kéo đường may vào mép</label></td></tr>
+        <tr><td>Tự kiểm tra</td><td><input type="number" id="suRounds" min="0" max="3" style="width:52px"> lần AI soát lại sau khi dựng mẫu <span class="small">(lưu trên trình duyệt này)</span></td></tr>
+        <tr><td>Mã đăng nhập</td><td><input id="suToken" type="password" size="24" placeholder="bỏ trống khi chạy trên máy mình"> <span class="small">chỉ cần khi máy chủ đặt mã (lưu trên trình duyệt này)</span></td></tr>
+        <tr><td>Skill</td><td class="small">${Object.entries(st.skills || {}).map(([k, v]) => `${k} ${ok(v)}`).join(' · ')}</td></tr>
+      </tbody></table></details>
     </div>`;
   const a = S.agent, cdx = S.codex || {};
-  $('suImg').value = S.image.provider; $('suRunner').value = a.runner; $('suCmd').value = a.command; $('suCfg').value = a.config_dir || ''; $('suModel').value = a.model;
-  $('suAuth').value = a.auth || 'subscription';
-  $('suCxCmd').value = cdx.command || ''; $('suCxHome').value = cdx.home || ''; $('suCxModel').value = cdx.model || '';
-  $('suPModel').value = a.piece_model; $('suPar').value = a.parallel; $('suTo').value = a.timeout_s; $('suBud').value = a.max_budget_usd;
-  $('suMcp').value = a.mcp_url; $('suSnap').checked = S.grid.auto_snap;
-  const runnerUi = () => { const c = $('suRunner').value === 'codex-cli';
-    $('suClaudeModels').hidden = c; $('suCodexNote').hidden = !c; };
-  $('suRunner').onchange = runnerUi; runnerUi();
-  const imgOpts = async () => {  // the API provider's image models / quality levels (free: its model list)
-    const p = $('suImg').value; $('suImgOpt').hidden = p === 'codex'; $('suImgErr').textContent = '';
-    if (p === 'codex') return;
-    let m; try { m = await api('GET', `/settings/image-models/${p}`); } catch (e) { $('suImgErr').textContent = e.message; return; }
-    const keep = p === S.image.provider;
-    const names = [...new Set([...(m.default ? [m.default] : []), ...m.models, ...(keep && S.image.model ? [S.image.model] : [])])];
-    $('suImgModel').innerHTML = `<option value="">mặc định${m.default ? ' (' + esc(m.default) + ')' : ''}</option>` + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
-    $('suImgQ').innerHTML = `<option value="">mặc định${m.default_quality ? ' (' + esc(m.default_quality) + ')' : ''}</option>` + (m.qualities || []).map(q => `<option>${esc(q)}</option>`).join('');
-    $('suImgModel').value = keep ? S.image.model || '' : ''; $('suImgQ').value = keep ? S.image.quality || '' : '';
-    if (m.error) $('suImgErr').textContent = m.error;
-  };
-  $('suImg').onchange = imgOpts; imgOpts();
+  pg.querySelector(`input[name=img][value="${S.image.provider}"]`).checked = true;
+  (pg.querySelector(`input[name=ag][value="${a.runner}"]`) || pg.querySelector('input[name=ag]')).checked = true;
+  $('suImgModel').value = S.image.provider === 'azure' ? '' : (S.image.model || ''); $('suAzDep').value = S.image.provider === 'azure' ? (S.image.model || '') : '';
+  if ($('suCfg')) $('suCfg').value = a.config_dir || '';
+  $('suImgQ').value = S.image.quality || ''; $('suCxCmd').value = cdx.command || ''; $('suCxHome').value = cdx.home || ''; $('suCxModel').value = cdx.model || '';
+  $('suCmd').value = a.command || ''; $('suModel').value = a.model || ''; $('suPModel').value = a.piece_model || ''; $('suAuth').value = a.auth || 'subscription';
+  $('suPar').value = a.parallel; $('suTo').value = a.timeout_s; $('suBud').value = a.max_budget_usd; $('suMcp').value = a.mcp_url;
+  $('suRounds').value = LOCAL.rounds; $('suToken').value = LOCAL.token;
+  $('suRef').checked = S.grid.reference !== false; $('suSnap').checked = !!S.grid.auto_snap;
+  const pick = n => pg.querySelector(`input[name=${n}]:checked`).value;
+  const ui = () => pg.querySelectorAll('.supane').forEach(d => { const [n, k] = d.dataset.for.split(':'); d.hidden = pick(n) !== k; });
+  const OTHER = ['azure', 'compat'], other = k => pg.querySelector(`.suopt:has(input[value=${k}])`);
+  const more = on => { OTHER.forEach(k => other(k).hidden = !on); $('suMore').hidden = on; };
+  more(OTHER.includes(S.image.provider)); $('suMore').onclick = () => more(true);
+  pg.querySelectorAll('input[type=radio]').forEach(r => r.onchange = ui); ui();
+  const typed = scope => { const out = {};  // keys typed; an address changed (or cleared)
+    scope.querySelectorAll('[data-secret]').forEach(i => { const v = i.value.trim(), k = i.dataset.secret;
+      if (i.type === 'password') { if (v) out[k] = v; } else if (v !== ((keys[k] || {}).value || '')) out[k] = v; });
+    return out; };
   pg.querySelectorAll('[data-test]').forEach(b => b.onclick = async () => {
-    const k = b.dataset.test, out = $('suT_' + k); out.innerHTML = '<span class="spinner"></span>';
-    try { const r = await api('POST', `/settings/test/${k}`); out.innerHTML = `${ok(r.ok)} ${esc(r.detail || '')}`; }
-    catch (e) { out.innerHTML = `${ok(false)} ${esc(e.message)}`; } });
-  pg.querySelectorAll('[data-clear]').forEach(b => b.onclick = async () => {
-    if (!confirm(`Xoá API key ${KEY_VI[b.dataset.clear]} đã lưu trên trang này?`)) return;
-    try { await api('PUT', '/settings', {secrets: {[b.dataset.clear]: ''}}); showSetup(); } catch (e) { $('suMsg').textContent = 'Lỗi: ' + e.message; } });
+    const out = b.parentElement.querySelector('.res'); out.innerHTML = '<span class="spinner"></span>';
+    try {
+      const sec = typed(b.closest('.supane, tr'));
+      if (Object.keys(sec).length) await api('PUT', '/settings', {secrets: sec});
+      const r = await api('POST', `/settings/test/${b.dataset.test}`); out.innerHTML = `${ok(r.ok)} ${esc(r.detail || '')}`;
+    } catch (e) { out.innerHTML = `${ok(false)} ${esc(e.message)}`; } });
   $('suSave').onclick = async () => {
-    const secrets = {};
-    for (const k of Object.keys(KEY_VI)) { const v = $('suKey_' + k).value.trim(); if (v) secrets[k] = v; }
-    const body = {image: {provider: $('suImg').value, model: $('suImg').value === 'codex' ? '' : $('suImgModel').value, quality: $('suImg').value === 'codex' ? '' : $('suImgQ').value},
-      grid: {auto_snap: $('suSnap').checked},
+    const p = pick('img'), model = p === 'azure' ? $('suAzDep').value.trim() : $('suImgModel').value.trim();
+    const body = {image: {provider: p, model: p === 'codex' ? '' : model, quality: p === 'codex' ? '' : $('suImgQ').value},
       codex: {command: $('suCxCmd').value.trim(), home: $('suCxHome').value.trim(), model: $('suCxModel').value.trim()},
-      agent: {runner: $('suRunner').value, auth: $('suAuth').value, command: $('suCmd').value.trim() || 'claude', config_dir: $('suCfg').value, model: $('suModel').value.trim(),
-        piece_model: $('suPModel').value.trim(), parallel: +$('suPar').value, timeout_s: +$('suTo').value,
-        max_budget_usd: +$('suBud').value || 0, mcp_url: $('suMcp').value.trim()}};
-    if (Object.keys(secrets).length) body.secrets = secrets;
-    if (body.image.provider !== 'codex' && body.image.provider !== S.image.provider && !confirm(`${body.image.provider} tính tiền theo lượt. Vẫn dùng?`)) return;
-    if (body.agent.runner === 'claude-cli' && body.agent.auth === 'api_key' && a.auth !== 'api_key' && !confirm('Agent Claude sẽ tính tiền theo token qua API key. Vẫn dùng?')) return;
-    try { await api('PUT', '/settings', body); $('suMsg').textContent = '✓ đã lưu'; showSetup(); }
+      grid: {reference: $('suRef').checked, auto_snap: $('suSnap').checked},
+      agent: {runner: pick('ag'), ...($('suCfg') ? {config_dir: $('suCfg').value} : {}), command: $('suCmd').value.trim() || 'claude',
+        model: $('suModel').value.trim(), piece_model: $('suPModel').value.trim(), auth: $('suAuth').value, parallel: +$('suPar').value,
+        timeout_s: +$('suTo').value, max_budget_usd: +$('suBud').value || 0, mcp_url: $('suMcp').value.trim() || a.mcp_url}};
+    if (body.agent.auth === 'api_key' && a.auth !== 'api_key' && !confirm('Agent Claude sẽ tính tiền theo token qua API key. Vẫn dùng?')) return;
+    const secrets = typed(pg); if (Object.keys(secrets).length) body.secrets = secrets;
+    if (!['codex', 'compat'].includes(p) && p !== S.image.provider && !confirm(`${SETUP_IMG[p]} tính tiền theo lượt tạo ảnh. Vẫn dùng?`)) return;
+    localStorage.aop_rounds = Math.max(0, Math.min(3, +$('suRounds').value || 0)); localStorage.aop_token = $('suToken').value.trim();
+    try { await api('PUT', '/settings', body); await showSetup(); $('suMsg').innerHTML = '<span class="okv">✓ Đã lưu</span>'; }
     catch (e) { $('suMsg').textContent = 'Lỗi: ' + e.message; }
   };
 }
@@ -658,8 +676,7 @@ function chatRender() {
     const meta = m.status === 'running' ? '' : `<div class="meta">${{done: '✓', failed: '✗ lỗi', stopped: '■ đã dừng'}[m.status] || ''}${m.s ? ' · ' + m.s + ' s' : ''}${m.cost_usd && m.runner === 'claude-cli' && m.auth === 'api_key' ? ' · $' + (+m.cost_usd).toFixed(3) : ''}${m.runner ? ' · ' + escH(m.runner) : ''}</div>`;
     const re = m.changed && m.status !== 'running' ? '<div class="meta"><button class="small" data-reload>↻ Xem thay đổi</button> agent đã sửa mẫu</div>' : '';
     return `<div class="cm agent ${m.status}">${tools}${body}${meta}${re}</div>`;
-  }).join('') : `<p class="note small">Viết điều cần sửa ở mẫu này (vd. "nách phải lệch khỏi đường chỉ", "bo cổ ăn vào da"), có thể khoanh chỗ sai trên ảnh.
-    Agent chạy theo Cài đặt (Claude CLI / Codex CLI), skill <code>fullprint-edit</code>, chỉ dùng tool MCP của fullprint.</p>`;
+  }).join('') : `<p class="note small">Viết điều cần sửa ở mẫu này (vd. "nách phải lệch khỏi đường chỉ", "bo cổ ăn vào da"), có thể bấm <b>Khoanh lỗi</b> để đánh dấu chỗ sai trên ảnh. Trợ lý AI chọn ở trang Cài đặt sẽ sửa rồi trả lời ở đây.</p>`;
   log.querySelectorAll('[data-reload]').forEach(b => b.onclick = chatReloadStep);
   if (near || d.running) log.scrollTop = log.scrollHeight;
 }
@@ -1077,7 +1094,8 @@ function ws4(el, id) {
   const wrap = $('w4wrap'), box = $('w4img'), orig = $('w4orig'), live = $('w4live'), mbox = $('w4mock'), cutEl = $('w4cut');
   const V = W4[id] = W4[id] || {view: 'mock', cut: 0.5};
   let z = 1, tx = 0, ty = 0, iw = 0, ih = 0, fitted = true, url = null;
-  const apply = () => { box.style.transform = `translate(${tx}px,${ty}px) scale(${z})`; $('w4zp').textContent = Math.round(z * 100) + '%'; };
+  const zp = el.querySelector('#w4zp');  // the designs page has its own #w4zp
+  const apply = () => { box.style.transform = `translate(${tx}px,${ty}px) scale(${z})`; zp.textContent = Math.round(z * 100) + '%'; };
   const fit = () => { if (!iw) return; const w = wrap.clientWidth, h = wrap.clientHeight; z = Math.min(w / iw, h / ih) * 0.96;
     tx = (w - iw * z) / 2; ty = (h - ih * z) / 2; fitted = true; apply(); };
   const zoomAt = (k, mx, my) => { const z2 = Math.min(16, Math.max(0.05, z * k)); tx = mx - (mx - tx) * z2 / z; ty = my - (my - ty) * z2 / z; z = z2; fitted = false; apply(); };
@@ -1107,7 +1125,7 @@ function ws4(el, id) {
     zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - b.left, e.clientY - b.top); }, {passive: false});
   const mid = k => zoomAt(k, wrap.clientWidth / 2, wrap.clientHeight / 2);
   $('w4zi').onclick = () => mid(1.25); $('w4zo').onclick = () => mid(0.8); $('w4fit').onclick = fit;
-  new ResizeObserver(() => { if (fitted) fit(); }).observe(wrap);
+  const ro = new ResizeObserver(() => { if (!wrap.isConnected) return ro.disconnect(); if (fitted) fit(); }); ro.observe(wrap);
   // keys while this view is on screen (one handler at a time)
   if (window.__w4key) document.removeEventListener('keydown', window.__w4key);
   window.__w4key = e => {

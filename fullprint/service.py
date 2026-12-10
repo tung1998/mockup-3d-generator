@@ -105,6 +105,7 @@ def hood_cover(base: str, hood, mask) -> tuple:
         return None, False
     return hood.astype(bool), base == "F"
 
+UNDER_PIECES = ("L", "R", "cuff", "cuffL", "cuffR")  # pieces that can hang over a body's side (checks.under_front)
 OCCLUDED_SLEEVES = ("L", "R")  # sleeves whose outline a hand / forearm in front cuts into (printfile.occluded_area)
 
 
@@ -1337,6 +1338,20 @@ class Service:
                 hid = None
             if hid is not None:
                 g["covered"] = hid if g["covered"] is None else (g["covered"] | hid)
+        # a body's side under a sleeve hanging over it (no traced stitch along that border: one piece lying over the
+        # other, pixels.OCCLUSION_EDGES): the template's side seam running on under the sleeve is out of sight, not
+        # off (gen0040 F, the person's grid: 13 px "off" under the L sleeve, scored 52)
+        g["under"] = None
+        if b in ("F", "B"):
+            try:
+                from fullprint.layers import NAMES
+                lab = self.geo_labels(template_id)
+                lines = self._lines(self._dir(template_id), lab.shape)
+                if lines is not None and lines.any() and lab.shape == mask.shape:
+                    g["under"] = checks.under_front(lab, lines, [NAMES.index(s) + 1 for s in UNDER_PIECES
+                                                                 if s in NAMES])
+            except Exception:  # noqa: BLE001 - no label map / stitches: nothing hidden known
+                pass
         if b in ("F", "B", "L", "R"):  # an arm / a hand in front joining the piece's parts: the seam there is hidden
             from fullprint.auto import JOIN_SKIP, join_parts
             from fullprint.layers import NAMES
@@ -1368,7 +1383,8 @@ class Service:
         from fullprint import checks
         g, mask, seam, prep, _ = self._grid_ctx(template_id, piece)
         out = checks.grid_check(g["points"], g["cols"], g["rows"], mask, seam, g["vis"],
-                                 covered=g.get("covered"), body=printfile._base(piece) in ("F", "B"),
+                                 covered=g.get("covered"), under=g.get("under"),
+                                 body=printfile._base(piece) in ("F", "B"),
                                  hood=g.get("hood", False), box_wh=g["crop"][2:4], dart=g.get("dart"),
                                  front=printfile._base(piece) == "F")
         if printfile._base(piece) in checks.RIGID_TOL_PIECES and mask is not None and mask.any():
@@ -2810,7 +2826,7 @@ class Service:
                                              "publish": publish, "smoothSeams": True}, keep=keep)
 
     # --- the automatic build ----------------------------------------------------------------------------------------------
-    def auto_job(self, template_id: str, provider: str = "codex", review_rounds: int = 0, publish: bool = True,
+    def auto_job(self, template_id: str, provider: str = "", review_rounds: int = 0, publish: bool = True,
                  client=None, method: str = "paint", whiten: bool = True) -> dict:
         """Build the template from its photo alone (fullprint/auto.py), as a job: the AI reads the photo, then
         segment, pieces, meshes, seams, shading, an optional AI review, publish. Paid by the provider's calls."""
@@ -2819,6 +2835,7 @@ class Service:
             raise AopError("review_rounds: 0..3")
         if method not in ("paint", "outline"):
             raise AopError("method: paint or outline")
+        provider = provider or self.settings()["image"]["provider"]
         if client is None:
             client = self._ai_client(provider)
 

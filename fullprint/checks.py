@@ -383,9 +383,10 @@ NECK_SAG_FAIL = 0.04  # a FRONT's rows under the neck sagging (U round the neckl
 # -0.017, gen0022 -0.031). Backs are left out: gen0012 B -0.043 looks level (a back neck is shallow).
 
 
-def _row_bow(G: np.ndarray, mask: np.ndarray, r: int) -> tuple[float, float, list] | None:
+def _row_bow(G: np.ndarray, mask: np.ndarray, r: int, u=None) -> tuple[float, float, list, float, float] | None:
     """Lattice row r: how far its middle nodes lie above the chord between its first and last node on the piece (px,
-    + = up), the row's length on the piece, and the middle point."""
+    + = up), the row's length on the piece, the middle point, and the middle's height above each END on its own
+    (min, max of the two) measured square to direction `u` (the chest rows' chord; default this row's chord)."""
     h, w = mask.shape
     P = G[r]
     xi = np.clip(np.round(P).astype(int), 0, (w - 1, h - 1))
@@ -403,14 +404,22 @@ def _row_bow(G: np.ndarray, mask: np.ndarray, r: int) -> tuple[float, float, lis
     cen = idx[np.abs(idx - mid) <= max(1, len(G[r]) // 8)]
     if not len(cen):
         return None
-    return float(np.median((P[cen] - a) @ nrm)), full, P[cen[len(cen) // 2]].round().tolist()
+    n2 = nrm if u is None else np.array([u[1], -u[0]]) / max(1e-6, float(np.hypot(*u)))
+    m = np.median(P[cen], 0)
+    ha, hb = float((m - a) @ n2), float((m - b) @ n2)
+    return (float(np.median((P[cen] - a) @ nrm)), full, P[cen[len(cen) // 2]].round().tolist(),
+            min(ha, hb), max(ha, hb))
 
 
 def neck_pull(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray | None) -> dict | None:
     """A body's rows right under the neckline bowed up in the middle, more than the chest's rows bow: the template's
     deep neckline pinned on a shallower photo neck pulled the middle up (F42 tall, reaching the collar), where a front
     view's short shoulders should squeeze the rows ABOVE the neck's bottom instead (the person, gen0023 / dfe2).
-    {share (of the body's width), px, base_px, at}; None when there is no neckline to measure."""
+    The middle is measured against EACH end of the row, square to the chest rows' direction: a pull lifts it above
+    both ends (share = the smaller; sag_share is still against the end-to-end chord). One end dropping with a
+    sloping shoulder is neither (gen0040 F, the person's level grid: its F40 tilted down to the left read as a 22 px
+    pull against the end-to-end chord, scored 52).
+    {share, sag_share (of the body's width), px, base_px, at}; None when there is no neckline to measure."""
     if seam is None or len(seam) < 8:
         return None
     S = np.asarray(seam, np.float64)
@@ -419,21 +428,32 @@ def neck_pull(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray |
         return None
     tnb = float(top.max())
     G = np.asarray(points, np.float64).reshape(rows + 1, cols + 1, 2)
-    near, base = [], []
-    for r in range(rows + 1):
-        t = r / rows
-        if tnb + NECK_SKIP < t <= tnb + NECK_BAND or NECK_BASE[0] <= t - tnb <= NECK_BASE[1]:
-            rb = _row_bow(G, mask, r)
-            if rb is None:
-                continue
-            (near if t <= tnb + NECK_BAND else base).append(rb)
+    near_r = [r for r in range(rows + 1) if tnb + NECK_SKIP < r / rows <= tnb + NECK_BAND]
+    base_r = [r for r in range(rows + 1) if NECK_BASE[0] <= r / rows - tnb <= NECK_BASE[1]]
+    h, w = mask.shape
+    dirs = []
+    for r in base_r:  # the chest rows' direction: a body leaning tilts every row, no bow
+        xi = np.clip(np.round(G[r]).astype(int), 0, (w - 1, h - 1))
+        idx = np.flatnonzero(mask[xi[:, 1], xi[:, 0]])
+        if len(idx) >= 5:
+            dv = G[r, idx[-1]] - G[r, idx[0]]
+            dirs.append(dv / max(1e-6, float(np.hypot(*dv))))
+    if not dirs:
+        return None
+    u = np.median(dirs, 0)
+    near = [x for x in (_row_bow(G, mask, r, u) for r in near_r) if x is not None]
+    base = [x for x in (_row_bow(G, mask, r, u) for r in base_r) if x is not None]
     if not near or not base:
         return None
-    bow, ln, at = max(near, key=lambda x: x[0])
-    b0 = float(np.median([x[0] for x in base]))
     width = float(np.median([x[1] for x in base]))
-    px = bow - b0
-    return {"share": round(px / max(width, 1.0), 3), "px": round(px, 1), "base_px": round(b0, 1), "at": at}
+    b0 = float(np.median([x[3] for x in base]))
+    bow, _, at, _, _ = max(near, key=lambda x: x[3] - b0)
+    pull = max(x[3] for x in near) - b0
+    # a sag stays judged against the end-to-end chord (its thresholds were set on it, neck_sag)
+    sag = max(x[0] for x in near) - float(np.median([x[0] for x in base]))
+    return {"share": round(pull / max(width, 1.0), 3), "sag_share": round(sag / max(width, 1.0), 3),
+            "px": round(pull, 1), "sag_px": round(sag, 1), "base_px": round(b0, 1),
+            "at": max(near, key=lambda x: x[3])[2]}
 
 
 SHOULDER_WING_FAIL = 0.06  # a FRONT's shoulder rows (above the neck's bottom) rising toward the shoulder's tip by this
@@ -553,7 +573,8 @@ def hood_neck(points, cols: int, rows: int, seam: np.ndarray | None, box_wh) -> 
 
 def grid_check(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray | None = None,
                vis=1.0, covered: np.ndarray | None = None, body: bool = False, hood: bool = False,
-               box_wh=None, dart: dict | None = None, front: bool = False) -> dict:
+               box_wh=None, dart: dict | None = None, front: bool = False,
+               under: np.ndarray | None = None) -> dict:
     """One piece's grid: points (n, 2) photo px of the lattice nodes, mask (H, W) bool the piece in the photo,
     seam the template's outline (seam_st; None for a band: its box). Numbers, per-side seam offsets, verdict."""
     h, w = mask.shape
@@ -600,6 +621,8 @@ def grid_check(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray 
     if covered is not None and covered.any():  # the seam under a piece on top (a pocket): out of sight
         cov = cv2.dilate(covered.astype(np.uint8), np.ones((41, 41), np.uint8)).astype(bool)  # to the hem below
         keep[keep] = ~cov[li[keep, 1], li[keep, 0]]
+    if under is not None and under.any():  # past the edge, under a piece hanging over this one: out of sight
+        keep[keep] = ~(under[li[keep, 1], li[keep, 0]] & ~mask[li[keep, 1], li[keep, 0]])
     sides, d_line, d_edge = {}, np.zeros(0), np.zeros(0)
     if edge.any() and keep.any():
         dist, lab = cv2.distanceTransformWithLabels((~edge).astype(np.uint8), cv2.DIST_L2, 5,
@@ -651,8 +674,8 @@ def grid_check(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray 
                               "vai nhìn trước phải bóp các hàng TRÊN đáy cổ, không kéo phần dưới cổ lên")
             if front:
                 npl["front"] = True
-                if npl["share"] < -NECK_SAG_FAIL:
-                    issues.append(f"hàng dưới đáy cổ võng xuống ôm theo đường cổ {-npl['px']:.0f} px quanh {npl['at']} "
+                if npl["sag_share"] < -NECK_SAG_FAIL:
+                    issues.append(f"hàng dưới đáy cổ võng xuống ôm theo đường cổ {-npl['sag_px']:.0f} px quanh {npl['at']} "
                                   "(neck_sag): nhìn trước hàng gần cổ phải phẳng hơn hàng ngực; xem bằng design kẻ sọc")
         if front:
             sw = shoulder_wing(P, cols, rows, mask, seam)
@@ -696,6 +719,20 @@ def grid_check(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray 
     out["issues"] = issues
     out["ok"] = not issues
     return out
+
+
+UNDER_FAR = 15  # px: a sleeve px this far from every traced stitch lies over the body (no seam joins them there)
+
+
+def under_front(lab: np.ndarray, lines: np.ndarray, front_ids) -> np.ndarray:
+    """(H, W) bool: px of pieces that can hang over a body (sleeves, cuffs: `front_ids`) farther than UNDER_FAR from
+    every stitch the image model traced. A body's seam laid there is under that piece, out of sight - an armhole has
+    its stitches along it, so a template armhole laid into the sleeve stays measured."""
+    ids = [i for i in front_ids if i > 0]
+    if not ids or lines is None or not lines.any():
+        return np.zeros(lab.shape, bool)
+    traced = cv2.dilate((lines > 0).astype(np.uint8), np.ones((2 * UNDER_FAR + 1,) * 2, np.uint8)) > 0
+    return np.isin(lab, ids) & ~traced
 
 
 RUN_SHARE = 0.04  # the stretch of seam a short seam (a neckline's bottom) takes: this share of the whole seam
@@ -1404,9 +1441,9 @@ def score_grid(c: dict) -> dict:
     neck_off = (npl.get("share") or 0) > NECK_PULL_FAIL
     if neck_off:
         sc -= min(30.0, 600 * (npl["share"] - NECK_PULL_FAIL) + 10)
-    sag_off = bool(npl.get("front")) and (npl.get("share") or 0) < -NECK_SAG_FAIL
+    sag_off = bool(npl.get("front")) and (npl.get("sag_share") or 0) < -NECK_SAG_FAIL
     if sag_off:
-        sc -= min(30.0, 600 * (-npl["share"] - NECK_SAG_FAIL) + 10)
+        sc -= min(30.0, 600 * (-npl["sag_share"] - NECK_SAG_FAIL) + 10)
     sw = c.get("shoulder_wing") or {}
     wing_off = (sw.get("share") or 0) > SHOULDER_WING_FAIL
     if wing_off:
