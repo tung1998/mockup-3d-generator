@@ -22,15 +22,88 @@ SECTORS = ("right", "bottom-right", "bottom", "bottom-left", "left", "top-left",
 
 
 # --- step 1: the white garment -------------------------------------------------------------------------------------------
+def _fill_holes(m: np.ndarray) -> np.ndarray:
+    filled = m.astype(np.uint8).copy()
+    ff = np.zeros((m.shape[0] + 2, m.shape[1] + 2), np.uint8)
+    for x, y in [(x, y) for x in range(0, m.shape[1], 8) for y in (0, m.shape[0] - 1)] + \
+                [(x, y) for y in range(0, m.shape[0], 8) for x in (0, m.shape[1] - 1)]:
+        if filled[y, x] == 0:  # flood the outside from the frame; what stays unreached is a hole
+            cv2.floodFill(filled, ff, (x, y), 2)
+    return filled != 2
+
+
+def changed_garment(original: np.ndarray, white: np.ndarray, min_frac: float = 0.1) -> np.ndarray | None:
+    """Where step 1 changed the photo (a coloured garment turned white): the biggest changed patch, closed and its
+    holes filled (a print left unchanged inside counts as garment). None when hardly anything changed (the garment
+    was white already) - then white_garment. A light grey backdrop beside white cloth in shade broke the
+    silhouette (b9b8: half the body missing)."""
+    d = np.abs(original.astype(np.int16) - white.astype(np.int16)).max(2) > 30
+    d = cv2.morphologyEx(d.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    d_open = d.astype(bool)
+    d = cv2.morphologyEx(d, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31)))
+    n, cc, stats, _ = cv2.connectedComponentsWithStats(d, connectivity=4)
+    if n <= 1:
+        return None
+    big = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if stats[big, cv2.CC_STAT_AREA] < min_frac * d.size:
+        return None
+    g = _fill_holes(cc == big)
+    # a hand / arm lying over the garment is a hole of unchanged skin: not garment (a print left is no skin tone)
+    hsv = cv2.cvtColor(white, cv2.COLOR_RGB2HSV)
+    skin = (((hsv[..., 0] <= 25) | (hsv[..., 0] >= 170)) & (hsv[..., 1] >= 40) & (hsv[..., 1] <= 190)
+            & (hsv[..., 2] > 50))
+    same = np.abs(original.astype(np.int16) - white.astype(np.int16)).max(2) <= 30
+    off = cv2.morphologyEx((skin & same).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)) > 0
+    g = g & ~cv2.dilate(off.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+    # unchanged px the 31 px close bridged in from OUTSIDE the changed patch (reached from the frame without crossing
+    # a changed px): the backdrop between an arm hanging close to the body (gen0029, a green park: 21k px, "2.8%
+    # colour left" on a clean white sweat, white 91 until step 2's map took over). A print left on the garment is a
+    # hole enclosed by changed px, never reached from outside: it stays counted
+    outside = ~_fill_holes(d_open)
+    return g & ~(outside & same)
+
+
+def white_garment(white: np.ndarray, subject: np.ndarray | None = None) -> np.ndarray:
+    """Where the white garment is on step 1's picture before step 2 made a panel map: the biggest patch of light,
+    colourless px (inside `subject`, the photo's non-backdrop px), its holes filled and closed so a print left
+    inside is counted as garment. The plain silhouette also takes the skin, hair and trousers (a fresh mockup's
+    check failed with "30% colour left" on a clean white tee)."""
+    lab = cv2.cvtColor(white, cv2.COLOR_RGB2LAB).astype(np.float32)
+    chroma = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128)
+    m = (chroma < 10) & (lab[..., 0] > 120)
+    if subject is not None:
+        m &= subject.astype(bool)
+    m = cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    n, cc, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=4)
+    if n <= 1:
+        return np.zeros(m.shape, bool)
+    big = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    g = (cc == big).astype(np.uint8)
+    g = cv2.morphologyEx(g, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31)))
+    return _fill_holes(g)
+
+
 def white_check(original: np.ndarray, white: np.ndarray, garment: np.ndarray | None = None,
                 labels: np.ndarray | None = None) -> dict:
     """original, white: (H, W, 3) uint8 at one size; garment: (H, W) bool where the garment is (the split's mask
     if there is one, else the white photo's silhouette). Numbers + a verdict list (empty = good)."""
-    from fullprint.steps.normalize import _silhouette, align
+    from fullprint.steps import normalize as nz
+    _silhouette = nz._silhouette
 
     a, b = Image.fromarray(original), Image.fromarray(white)
-    ok, _, info = align(a, b)
-    g = garment if garment is not None else _silhouette(b).astype(bool)
+    ok, _, info = nz.align(a, b)
+    # step 1 accepts a picture through the same fallbacks (a print over the whole garment changes most edges: the
+    # edge ECC may not even converge, gen0018 paisley hoodie, cc 0 on a white photo that lines up); the check must
+    # judge it the same way, not fail what the step kept
+    for fb in (nz.align_silhouette, nz.align_backdrop, nz.align_unprinted):
+        if ok:
+            break
+        ok2, _, more = fb(a, b)
+        info = {**info, **more}
+        ok = ok2
+    g = garment if garment is not None else changed_garment(original, white)
+    if g is None:
+        g = white_garment(white, _silhouette(b).astype(bool))
     g = cv2.erode(g.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)  # off the outline's blend
     lab = cv2.cvtColor(white, cv2.COLOR_RGB2LAB).astype(np.float32)
     chroma = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128)
@@ -48,7 +121,10 @@ def white_check(original: np.ndarray, white: np.ndarray, garment: np.ndarray | N
         sm[:, :-1] |= r_
         sm[:-1] |= d_
         gm &= ~(cv2.dilate(sm.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0)
-    marks = float((((smooth - L) > 22) & gm).sum() / max(1, int(gm.sum())))
+    # thin too (a print line is a few px wide): a fold's or a seam's soft shadow counted 1-3.6% on clean white
+    # garments before step 2 had a panel map to leave the seams out (da6b, b9b8, 69f8); thin: <= 0.6%
+    thin = (cv2.GaussianBlur(L, (0, 0), 2) - L) > 12
+    marks = float((((smooth - L) > 22) & thin & gm).sum() / max(1, int(gm.sum())))
     out = {"aligned": bool(ok), "align": info, "garment_px": n, "colour_left": round(colour, 4),
            "marks_left": round(marks, 4), "brightness_p50": round(float(np.median(L[g])) if g.any() else 0, 1)}
     issues = []
@@ -81,18 +157,68 @@ def white_view(original: np.ndarray, white: np.ndarray, garment: np.ndarray | No
 
 
 # --- step 2: the panel map -----------------------------------------------------------------------------------------------
-def split_summary(found: list[dict], labels: np.ndarray) -> dict:
-    """The pixel harness's issues summed up, with the panels found and their size."""
+def _piece_of(labels: np.ndarray) -> np.ndarray:
+    """Each px's piece: its own label, off the garment the nearest piece's (a flagged px just outside a border
+    belongs to the piece whose border it is)."""
+    from scipy.ndimage import distance_transform_edt
+    if not (labels > 0).any():
+        return labels
+    _, (iy, ix) = distance_transform_edt(labels == 0, return_indices=True)
+    return labels[iy, ix]
+
+
+SPLIT_PIECE_MIN = 40  # px: the least a piece's budget of flagged px
+SPLIT_PIECE_EDGE = 0.35  # a piece's budget at least this share of its border px: a thin band (collar, cuff) is
+# nearly all border, 1% of its area alone failed it for 4 jagged px (passing = flagged under 10% of the budget)
+
+
+def split_summary(found: list[dict], labels: np.ndarray, maps: dict | None = None) -> dict:
+    """The pixel harness's issues summed up, with the panels found and their size. With `maps` (every defect
+    kind's px over the whole map) the flagged px are all counted - the k worst boxes alone left a map with many
+    small faults passing - and split per piece ({piece: {px, flagged, by_kind}})."""
     from fullprint.layers import NAMES
 
     ids, counts = np.unique(labels[labels > 0], return_counts=True)
-    panels = {NAMES[i - 1] if 0 < i <= len(NAMES) else str(i): int(c) for i, c in zip(ids, counts)}
+    name = lambda i: NAMES[i - 1] if 0 < i <= len(NAMES) else str(i)  # noqa: E731
+    panels = {name(i): int(c) for i, c in zip(ids, counts)}
     kinds: dict[str, int] = {}
-    for f in found:
-        for k, v in (f.get("kinds") or {}).items():
-            kinds[k] = kinds.get(k, 0) + int(v)
-    px = sum(kinds.values())
+    pieces: dict[str, dict] = {}
+    if maps:
+        own = _piece_of(labels)
+        anyf = np.zeros(labels.shape, bool)
+        for k, m in maps.items():
+            m = np.asarray(m, bool)
+            if not m.any():
+                continue
+            kinds[k] = int(m.sum())
+            anyf |= m
+            for i, c in zip(*np.unique(own[m], return_counts=True)):
+                if i > 0:
+                    pc = pieces.setdefault(name(int(i)), {"by_kind": {}})
+                    pc["by_kind"][k] = int(c)
+        for i, c in zip(*np.unique(own[anyf], return_counts=True)):
+            if i > 0:
+                pieces.setdefault(name(int(i)), {"by_kind": {}})["flagged"] = int(c)
+        edge = np.zeros(labels.shape, bool)
+        edge[:-1] |= labels[:-1] != labels[1:]
+        edge[1:] |= labels[1:] != labels[:-1]
+        edge[:, :-1] |= labels[:, :-1] != labels[:, 1:]
+        edge[:, 1:] |= labels[:, 1:] != labels[:, :-1]
+        ei, ec = np.unique(labels[edge & (labels > 0)], return_counts=True)
+        border = {name(int(i)): int(c) for i, c in zip(ei, ec)}
+        for p, n in panels.items():
+            pc = pieces.setdefault(p, {"by_kind": {}})
+            pc["px"] = n
+            pc["border"] = border.get(p, 0)
+            pc.setdefault("flagged", 0)
+        px = int(anyf.sum())
+    else:
+        for f in found:
+            for k, v in (f.get("kinds") or {}).items():
+                kinds[k] = kinds.get(k, 0) + int(v)
+        px = sum(kinds.values())
     return {"panels": panels, "issues": len(found), "flagged_px": px, "by_kind": kinds, "ok": px < 400,
+            "pieces": pieces,
             "top": [{k: f[k] for k in ("box", "score", "kinds") if k in f} for f in found[:5]],
             "note": "flagged px are what the checks count (fringe, uncovered, bleed, jagged, ragged, off_edge, skin_in); "
                     "they also flag look-alike edges (a beige wall by white cloth in shade): look before fixing"}
@@ -185,8 +311,249 @@ def target_st(seam: np.ndarray | None, vis=1.0, n: int = 256) -> np.ndarray:
     return np.asarray(left + right[::-1], np.float64) / (n - 1)
 
 
+BUNCH_SHARE = 0.05  # two neighbouring lattice nodes closer than this x the median spacing: bunched together
+
+
+def dart_nodes(dart: dict | None, cols: int, rows: int) -> np.ndarray | None:
+    """(rows + 1, cols + 1) bool: the lattice nodes inside a cap's dart notch (box fractions) - the notch is sewn
+    shut, its nodes all land on the centre seam and sit together by design, not bunched."""
+    if not dart:
+        return None
+    from fullprint import printfile
+    tri = np.array([dart["apex"], dart["a"], dart["b"]], np.float32)
+    st = printfile.lattice_open(printfile.grid_st(cols, rows), dart)  # (none since the lattice is laid shut)
+    ins = np.array([cv2.pointPolygonTest(tri, (float(x), float(y)), True) > 1e-4 for x, y in st])
+    return ins.reshape(rows + 1, cols + 1)
+
+
+def _off_dart(line: np.ndarray, dart: dict | None, near: float = 0.02) -> np.ndarray:
+    """bool per point of a seam line (box fractions): not on the dart's two sides (they meet inside the piece, at its
+    centre seam - no edge to find there)."""
+    if not dart or not len(line):
+        return np.ones(len(line), bool)
+    keep = np.ones(len(line), bool)
+    for p0, p1 in dart.get("sides") or []:
+        A = np.asarray(p0, np.float64)
+        d = np.asarray(p1, np.float64) - A
+        u = np.clip(((line - A) @ d) / max(float(d @ d), 1e-12), 0, 1)
+        keep &= np.hypot(*(line - (A + u[:, None] * d)).T) > near
+    return keep
+
+
+def bunched_nodes(points, cols: int, rows: int, share: float = BUNCH_SHARE, skip=None) -> int:
+    """Lattice nodes that sit on (nearly) the same px as a neighbour along a row or a column - the lattice bunched or
+    fanned into one point (gen0011 F: the right column on one hem corner). On and off the piece alike: the editor
+    shows every node, and a saved lattice keeps them."""
+    m = bunched_mask(points, cols, rows, share)
+    return int((m & ~skip).sum() if skip is not None else m.sum())
+
+
+def bunched_at(points, cols: int, rows: int, share: float = BUNCH_SHARE, limit: int = 40, skip=None) -> list:
+    """Where the bunched nodes are: [{c, r, x, y}] (grid_edit takes c / r) - an agent can not fix what it can not
+    find (b9b8c0de0002 R: "always 6 bunched nodes, the tool does not say where")."""
+    m = bunched_mask(points, cols, rows, share)
+    if skip is not None:
+        m = m & ~skip
+    G = np.asarray(points, np.float64).reshape(rows + 1, cols + 1, 2)
+    return [{"c": int(c), "r": int(r), "x": round(float(G[r, c, 0]), 1), "y": round(float(G[r, c, 1]), 1)}
+            for r, c in zip(*np.nonzero(m))][:limit]
+
+
+def bunched_mask(points, cols: int, rows: int, share: float = BUNCH_SHARE) -> np.ndarray:
+    G = np.asarray(points, np.float64).reshape(rows + 1, cols + 1, 2)
+    dh = np.hypot(*np.moveaxis(np.diff(G, axis=1), -1, 0))
+    dv = np.hypot(*np.moveaxis(np.diff(G, axis=0), -1, 0))
+    med = float(np.median(np.r_[dh.ravel(), dv.ravel()])) or 1.0
+    bad = np.zeros((rows + 1, cols + 1), bool)
+    th = share * med
+    bad[:, :-1] |= dh < th
+    bad[:, 1:] |= dh < th
+    bad[:-1] |= dv < th
+    bad[1:] |= dv < th
+    return bad
+
+
+NECK_SKIP = 0.02  # the rows hugging the neckline's curve right at its bottom: not measured
+NECK_BAND = 0.12  # the rows just below the neckline's bottom (share of the box's height) measured
+NECK_BASE = (0.2, 0.45)  # ... against the rows this far below it (the chest)
+NECK_PULL_FAIL = 0.03  # a row under the neck bowing up more than the chest's rows by this share of the body's width
+NECK_SAG_FAIL = 0.04  # a FRONT's rows under the neck sagging (U round the neckline) more than the chest's rows by this
+# share: seen from about eye level a row nearer the eye bends less, never more (striped design, 2026-12-09: dfe27
+# -0.074, gen0029 -0.051, cfe0c0 -0.042, 9129 -0.047 stripes hug the collar; level rows gen0021 -0.007, gen0025
+# -0.017, gen0022 -0.031). Backs are left out: gen0012 B -0.043 looks level (a back neck is shallow).
+
+
+def _row_bow(G: np.ndarray, mask: np.ndarray, r: int) -> tuple[float, float, list] | None:
+    """Lattice row r: how far its middle nodes lie above the chord between its first and last node on the piece (px,
+    + = up), the row's length on the piece, and the middle point."""
+    h, w = mask.shape
+    P = G[r]
+    xi = np.clip(np.round(P).astype(int), 0, (w - 1, h - 1))
+    idx = np.flatnonzero(mask[xi[:, 1], xi[:, 0]])
+    if len(idx) < 5:
+        return None
+    a, b = P[idx[0]], P[idx[-1]]
+    d = b - a
+    ln = float(np.hypot(*d))
+    if ln < 1e-6:
+        return None
+    nrm = np.array([d[1], -d[0]]) / ln  # the chord's normal, up when the row runs left to right
+    full = float(np.hypot(*(P[idx[-1]] - P[idx[0]])))
+    mid = (len(G[r]) - 1) / 2
+    cen = idx[np.abs(idx - mid) <= max(1, len(G[r]) // 8)]
+    if not len(cen):
+        return None
+    return float(np.median((P[cen] - a) @ nrm)), full, P[cen[len(cen) // 2]].round().tolist()
+
+
+def neck_pull(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray | None) -> dict | None:
+    """A body's rows right under the neckline bowed up in the middle, more than the chest's rows bow: the template's
+    deep neckline pinned on a shallower photo neck pulled the middle up (F42 tall, reaching the collar), where a front
+    view's short shoulders should squeeze the rows ABOVE the neck's bottom instead (the person, gen0023 / dfe2).
+    {share (of the body's width), px, base_px, at}; None when there is no neckline to measure."""
+    if seam is None or len(seam) < 8:
+        return None
+    S = np.asarray(seam, np.float64)
+    top = S[(np.abs(S[:, 0] - 0.5) < 0.1) & (S[:, 1] < 0.45), 1]
+    if not len(top):
+        return None
+    tnb = float(top.max())
+    G = np.asarray(points, np.float64).reshape(rows + 1, cols + 1, 2)
+    near, base = [], []
+    for r in range(rows + 1):
+        t = r / rows
+        if tnb + NECK_SKIP < t <= tnb + NECK_BAND or NECK_BASE[0] <= t - tnb <= NECK_BASE[1]:
+            rb = _row_bow(G, mask, r)
+            if rb is None:
+                continue
+            (near if t <= tnb + NECK_BAND else base).append(rb)
+    if not near or not base:
+        return None
+    bow, ln, at = max(near, key=lambda x: x[0])
+    b0 = float(np.median([x[0] for x in base]))
+    width = float(np.median([x[1] for x in base]))
+    px = bow - b0
+    return {"share": round(px / max(width, 1.0), 3), "px": round(px, 1), "base_px": round(b0, 1), "at": at}
+
+
+SHOULDER_WING_FAIL = 0.06  # a FRONT's shoulder rows (above the neck's bottom) rising toward the shoulder's tip by this
+# share of the body's width more than the chest's row there (striped design 2026-12-09: dfe27 0.096, cfe0 0.063,
+# 9129 0.067 a gull wing round the collar; level gen0021 0.037, gen0025 0.031, dfe2c0 0.051)
+WING_CHEST = 0.3  # the chest row compared: this share of the body's height under the neck's bottom
+
+
+def shoulder_wing(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray | None) -> dict | None:
+    """The rows beside the neck (from the top down to the neckline's bottom: each cut in two by the neck) rising from
+    their inner end (at the neck) to their outer end (the shoulder / armhole), more than the chest's row rises
+    between the same x: a gull wing round the collar, where a front view's shoulder rows lie level or slope down
+    with the shoulders. {share (of the body's width), px, at (row, photo point)}; None without a neckline."""
+    if seam is None or len(seam) < 8:
+        return None
+    S = np.asarray(seam, np.float64)
+    top = S[(np.abs(S[:, 0] - 0.5) < 0.1) & (S[:, 1] < 0.45), 1]
+    if not len(top):
+        return None
+    tnb = float(top.max())
+    G = np.asarray(points, np.float64).reshape(rows + 1, cols + 1, 2)
+    h, w = mask.shape
+
+    def on(r):
+        xi = np.clip(np.round(G[r]).astype(int), 0, (w - 1, h - 1))
+        return np.flatnonzero(mask[xi[:, 1], xi[:, 0]])
+    rc = int(round((tnb + WING_CHEST) * rows))
+    if not 0 <= rc <= rows:
+        return None
+    ic = on(rc)
+    if len(ic) < 6:
+        return None
+    o = np.argsort(G[rc, ic, 0])
+    cx, cy = G[rc, ic, 0][o], G[rc, ic, 1][o]
+    width = float(cx[-1] - cx[0])
+    if width < 1:
+        return None
+    mid = (cx[0] + cx[-1]) / 2
+    best = {"share": 0.0, "px": 0.0, "at": None}
+    for r in range(1, rows):
+        if not 0.02 < r / rows < tnb - 0.01:
+            continue
+        idx = on(r)
+        for seg in np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1) if len(idx) else []:
+            if len(seg) < 3:
+                continue
+            P = G[r, seg]
+            inner, outer = (P[-1], P[0]) if P[:, 0].mean() < mid else (P[0], P[-1])
+            rise = float((inner[1] - outer[1]) - (np.interp(inner[0], cx, cy) - np.interp(outer[0], cx, cy)))
+            if rise / width > best["share"]:
+                best = {"share": round(rise / width, 3), "px": round(rise, 1), "at": [r, outer.round().tolist()]}
+    return best
+
+
+ROW_EVEN_FAIL = 1.3  # a body's rows this many times taller in one half (top / bottom) than in the other (8 good
+# samples 1.02-1.14, gen0030 B 1.45)
+ROW_EVEN_SKIP = 0.15  # the top share of the body's rows (shoulders, foreshortened) left out
+
+
+def row_even(points, cols: int, rows: int, mask: np.ndarray) -> dict | None:
+    """A body's rows down its middle columns: the template's rows are one height, a front / back view of a torso keeps
+    them near one height too. Rows twice as tall under the neck as near the hem (the armpit pinned low, gen0030 B:
+    ~140 px rows down to the armpits, ~80 px to the hem) passed every check (99). {ratio (the taller half's median
+    row height / the shorter half's), top_px, bottom_px}; None when too few rows lie on the piece."""
+    h, w = mask.shape
+    G = np.asarray(points, np.float64).reshape(rows + 1, cols + 1, 2)
+    mid = cols // 2
+    hs = []
+    for c in range(max(0, mid - 2), min(cols, mid + 2) + 1):
+        P = G[:, c]
+        xi = np.clip(np.round(P).astype(int), 0, (w - 1, h - 1))
+        on = mask[xi[:, 1], xi[:, 0]]
+        idx = np.flatnonzero(on)
+        if len(idx) < 8:
+            continue
+        r0, r1 = idx[0], idx[-1]
+        r0 = r0 + int(round(ROW_EVEN_SKIP * (r1 - r0)))
+        d = np.hypot(*np.diff(P[r0:r1 + 1], axis=0).T)
+        if len(d) < 6:
+            continue
+        hs.append(d)
+    if not hs:
+        return None
+    n = min(len(d) for d in hs)
+    D = np.median(np.stack([d[:n] for d in hs]), axis=0)
+    half = n // 2
+    top, bot = float(np.median(D[:half])), float(np.median(D[half:]))
+    if min(top, bot) < 1e-6:
+        return None
+    return {"ratio": round(max(top, bot) / min(top, bot), 2), "top_px": round(top, 1), "bottom_px": round(bot, 1)}
+
+
+HOOD_NECK_WIDE = 1.3  # under a hood: the neckline this many times wider (to the armpits' width) than the template's
+
+
+def hood_neck(points, cols: int, rows: int, seam: np.ndarray | None, box_wh) -> dict | None:
+    """A body under a hood: the neckline (where the hood is sewn on) sits inside the hood, out of sight, as wide as
+    the template's neck at the body's scale. Pinned on the hood's edge it is drawn out as wide as that edge and the
+    rows under it pulled up along its slant (the person, 2026-12-08). {wide: neck width / armpits' width on the photo
+    against the template's, neck_px, at}; None without a neckline."""
+    if seam is None or len(seam) < 8 or not box_wh:
+        return None
+    from fullprint import printfile
+    w, h = float(box_wh[0]), float(box_wh[1])
+    tl = printfile._template_loop(np.asarray(seam, np.float64) * (w, h), (0, 0, w, h))
+    lt = printfile._body_landmarks_template(tl) if tl is not None else None
+    if lt is None:
+        return None
+    keys = ("neckL", "neckR", "armpitL", "armpitR")
+    T = np.array([tl[lt[k]] for k in keys])
+    Q = st_to_photo(points, cols, rows, T / (w, h))
+    t_ratio = np.hypot(*(T[0] - T[1])) / max(np.hypot(*(T[2] - T[3])), 1e-9)
+    p_ratio = np.hypot(*(Q[0] - Q[1])) / max(np.hypot(*(Q[2] - Q[3])), 1e-9)
+    return {"wide": round(float(p_ratio / max(t_ratio, 1e-9)), 2), "neck_px": round(float(np.hypot(*(Q[0] - Q[1]))), 1),
+            "at": ((Q[0] + Q[1]) / 2).round().tolist()}
+
+
 def grid_check(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray | None = None,
-               vis=1.0, covered: np.ndarray | None = None) -> dict:
+               vis=1.0, covered: np.ndarray | None = None, body: bool = False, hood: bool = False,
+               box_wh=None, dart: dict | None = None, front: bool = False) -> dict:
     """One piece's grid: points (n, 2) photo px of the lattice nodes, mask (H, W) bool the piece in the photo,
     seam the template's outline (seam_st; None for a band: its box). Numbers, per-side seam offsets, verdict."""
     h, w = mask.shape
@@ -214,7 +581,9 @@ def grid_check(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray 
     # the seam (or a band's box) laid on the photo vs the piece's edge: for each point along it, the nearest edge px
     # (the edge also runs where something covers the piece - an arm, a hand -, so the seam is measured to the edge,
     # not the edge to the seam)
-    line = st_to_photo(P, cols, rows, _polyline(target_st(seam, vis), step=0.002))
+    st_line = _polyline(target_st(seam, vis), step=0.002)
+    st_line = st_line[_off_dart(st_line, dart)]  # a dart's sides are sewn into the centre seam: no edge there
+    line = st_to_photo(P, cols, rows, printfile.lattice_open(st_line, dart, inverse=False))
     edge = (mask ^ cv2.erode(mask.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool))
     edge[[0, -1], :] = False
     edge[:, [0, -1]] = False
@@ -240,6 +609,11 @@ def grid_check(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray 
         order[lab[zy, zx]] = np.arange(len(zx))
         pts = li[keep]
         d_line = dist[pts[:, 1], pts[:, 0]]
+        # the seam a few px OUT of the piece is the seam allowance: the print past the edge is cut off unseen and the
+        # piece is printed to its edge (gen0027 R, the person's grid laid by eye 3-6 px out round the sleeve's form).
+        # Inside the piece it is not: the template's edge prints on the cloth
+        out_ = ~mask[pts[:, 1], pts[:, 0]]
+        d_line = np.where(out_, np.maximum(0.0, d_line - SEAM_OUT_TOL), d_line)
         near = order[lab[pts[:, 1], pts[:, 0]]]
         vec = np.c_[zx[near], zy[near]] - pts  # seam point -> nearest edge px
         ln = np.ones((h, w), np.uint8)
@@ -257,13 +631,56 @@ def grid_check(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray 
                                "shift": np.median(vec[sel], 0).round(1).tolist(),
                                "worst_at": pts[sel][i].tolist()}
     q = lambda v, p: round(float(np.percentile(v, p)), 1) if len(v) else None  # noqa: E731
+    run = worst_run(d_line, pts if len(d_line) else None)
+    if run:
+        sides["run"] = run
     out = {"cols": cols, "rows": rows, "piece_px": n, "coverage": round(1 - uncovered.sum() / n, 4),
            "uncovered_px": int(uncovered.sum()), "spill": round(float((hull & ~mask).sum() / n), 3),
            "folds": folds, "fold_cells": [list(c) for c in fold_cells[:30]], "stretch": round(stretch, 2), "squash": round(squash, 2),
            "seam_to_edge_px": {"median": q(d_line, 50), "p90": q(d_line, 90)},
            "edge_to_seam_px": {"median": q(d_edge, 50), "p90": q(d_edge, 90)},
-           "target": ("seam" if seam is not None else "box") + _span_label(vis), "sides": sides}
+           "target": ("seam" if seam is not None else "box") + _span_label(vis), "sides": sides,
+           "bunched": bunched_nodes(P, cols, rows, skip=dart_nodes(dart, cols, rows))}
     issues = []
+    if body:
+        npl = neck_pull(P, cols, rows, mask, seam)
+        if npl:
+            out["neck_pull"] = npl
+            if npl["share"] > NECK_PULL_FAIL:
+                issues.append(f"hàng dưới đáy cổ bị kéo vồng lên {npl['px']:.0f} px quanh {npl['at']} (neck_pull): "
+                              "vai nhìn trước phải bóp các hàng TRÊN đáy cổ, không kéo phần dưới cổ lên")
+            if front:
+                npl["front"] = True
+                if npl["share"] < -NECK_SAG_FAIL:
+                    issues.append(f"hàng dưới đáy cổ võng xuống ôm theo đường cổ {-npl['px']:.0f} px quanh {npl['at']} "
+                                  "(neck_sag): nhìn trước hàng gần cổ phải phẳng hơn hàng ngực; xem bằng design kẻ sọc")
+        if front:
+            sw = shoulder_wing(P, cols, rows, mask, seam)
+            if sw:
+                out["shoulder_wing"] = sw
+                if sw["share"] > SHOULDER_WING_FAIL:
+                    issues.append(f"hàng vai cạnh cổ dốc ngược lên đỉnh vai {sw['px']:.0f} px quanh {sw['at'][1]} "
+                                  "(shoulder_wing): sọc ôm cổ hình cánh chim; nhìn trước hàng vai nằm ngang hoặc dốc "
+                                  "xuống theo vai")
+        rev = row_even(P, cols, rows, mask)
+        if rev:
+            out["row_even"] = rev
+            if rev["ratio"] > ROW_EVEN_FAIL:
+                issues.append(f"các hàng thân cao không đều: nửa trên ~{rev['top_px']:.0f} px, nửa dưới "
+                              f"~{rev['bottom_px']:.0f} px một hàng (gấp {rev['ratio']:.2f}; row_even): mốc nách lệch, "
+                              "so với ảnh tham chiếu")
+    if body and hood:
+        hn = hood_neck(P, cols, rows, seam, box_wh)
+        if hn:
+            out["hood_neck"] = hn
+            if hn["wide"] > HOOD_NECK_WIDE:
+                issues.append(f"đường cổ bị kéo rộng tới mép mũ (gấp {hn['wide']:.2f} lần cổ template theo tỉ lệ "
+                              f"thân, quanh {hn['at']}; hood_neck): cổ hoodie nằm trong mũ, mép mũ không phải đường "
+                              "may cổ")
+    if out["bunched"]:
+        out["bunched_at"] = bunched_at(P, cols, rows, skip=dart_nodes(dart, cols, rows))
+        where = ", ".join(f"c{b['c']} r{b['r']}" for b in out["bunched_at"][:8])
+        issues.append(f"{out['bunched']} nút lưới dồn vào một chỗ (trùng px với nút bên cạnh): {where} (bunched_at)")
     if out["coverage"] < 0.99:
         issues.append(f"{out['uncovered_px']} px của mảnh nằm ngoài lưới (không có hình in)")
     if folds:
@@ -274,9 +691,41 @@ def grid_check(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray 
     if med is not None and med > 4:
         bad = [k for k, v in sides.items() if v["median_px"] > 6]
         issues.append(f"đường may ({out['target']}) lệch mép mảnh {med} px (trung vị; cạnh lệch nhất: {', '.join(bad) or '-'})")
+    if run and run["median_px"] > RUN_FAIL:
+        issues.append(f"đoạn đường may lệch mép {run['median_px']:.0f} px liền quanh {run['worst_at']} (sides.run)")
     out["issues"] = issues
     out["ok"] = not issues
     return out
+
+
+RUN_SHARE = 0.04  # the stretch of seam a short seam (a neckline's bottom) takes: this share of the whole seam
+RUN_MAX = 20  # px: a stretch with a point farther off is a seam under something in front, not measured
+RUN_FAIL = 6  # px: a stretch this far off (median) fails the piece
+RUN_PX = 80  # px of photo: the shortest stretch measured
+
+
+def worst_run(d: np.ndarray, pts: np.ndarray | None, share: float = RUN_SHARE) -> dict | None:
+    """The stretch of the seam (`share` of its points, in order along it) lying farthest off the edge, by its median:
+    {median_px, p90_px, worst_at}. A short seam off by 10 px (the neckline over the collar's base, gen0015) hides in
+    its 45° sector, which also holds the shoulders."""
+    if pts is None or len(d) < 40:
+        return None
+    seg = np.hypot(*np.diff(np.asarray(pts, np.float64), axis=0).T)
+    per_px = len(d) / max(1.0, float(seg[seg < 30].sum()))  # gaps (the frame, a pocket) left out
+    # at least RUN_PX of seam: a corner (a sleeve's underarm tip) rounds off by a few px over a short stretch
+    k = max(15, int(len(d) * share), int(RUN_PX * per_px))
+    if len(d) <= k:
+        return None
+    win = np.lib.stride_tricks.sliding_window_view(np.asarray(d, np.float64), k)
+    med = np.median(win, 1)
+    # a seam running on under an arm / a hand over the piece meets the edge far and unevenly (gen0009's hands on the
+    # hips: 17 px median, p90 37): out of sight, not off - only stretches lying all within RUN_MAX count
+    med[win.max(1) > RUN_MAX] = -1
+    if med.max() < 0:
+        return None
+    i = int(np.argmax(med))
+    return {"median_px": round(float(med[i]), 1), "p90_px": round(float(np.percentile(win[i], 90)), 1),
+            "shift": [0.0, 0.0], "worst_at": pts[i + k // 2].tolist()}
 
 
 def _tri_index(P: np.ndarray, tris: np.ndarray, x0: int, y0: int, w: int, h: int) -> np.ndarray:
@@ -289,7 +738,7 @@ def _tri_index(P: np.ndarray, tris: np.ndarray, x0: int, y0: int, w: int, h: int
 
 def grid_view(photo: np.ndarray, mask: np.ndarray, points, cols: int, rows: int, seam: np.ndarray | None = None,
               design: np.ndarray | None = None, margin: int = 40, size: int = 1100, vis=1.0,
-              box=None) -> tuple[bytes, dict]:
+              box=None, dart: dict | None = None) -> tuple[bytes, dict]:
     """The piece with the template laid on it by the grid: `design` (the template's box, e.g. its numbered
     squares, (h, w, 3) uint8) warped onto the piece (strong inside, faint outside), the lattice (every 5th
     line labelled c / r for grid_ops), the seam outline (green), the piece's edge (red), px of the piece the
@@ -310,7 +759,7 @@ def grid_view(photo: np.ndarray, mask: np.ndarray, points, cols: int, rows: int,
     base = photo[y0:y1, x0:x1].astype(np.float32)
     m = mask[y0:y1, x0:x1]
     tris = printfile.grid_tris(cols, rows)
-    st = printfile.grid_st(cols, rows)
+    st = printfile.lattice_open(printfile.grid_st(cols, rows), dart)
     idx = _tri_index(P, tris, x0, y0, bw, bh)
     if design is not None:  # each px's template fraction from its triangle, then the design there
         dh, dw = design.shape[:2]
@@ -346,7 +795,8 @@ def grid_view(photo: np.ndarray, mask: np.ndarray, points, cols: int, rows: int,
     for i in range(cols + 1):
         cv2.polylines(big, [np.round(G[:, i]).astype(np.int32)], False,
                       (255, 255, 255) if i % 5 else (255, 220, 0), 1, cv2.LINE_AA)
-    line = (st_to_photo(P, cols, rows, _polyline(target_st(seam, vis), step=0.002)) - (x0, y0)) * k
+    line = (st_to_photo(P, cols, rows, printfile.lattice_open(_polyline(target_st(seam, vis), step=0.002), dart,
+                                                               inverse=False)) - (x0, y0)) * k
     cv2.polylines(big, [np.round(line).astype(np.int32)], True, (0, 200, 70), 2, cv2.LINE_AA)
     font = cv2.FONT_HERSHEY_SIMPLEX
     for i in range(0, cols + 1, 5):
@@ -383,6 +833,86 @@ def _block_weights(cols: int, rows: int, c0: int, c1: int, r0: int, r1: int, fal
     return np.clip(1 - d / (falloff + 1), 0, 1)
 
 
+def dome_warp(P: np.ndarray, cols: int, rows: int, block: tuple[int, int, int, int], amount: float) -> np.ndarray:
+    """A ball under the block (the person: "hiệu ứng cầu"): amount > 0 swells it - the cells in the middle grow, those
+    toward the rim shrink, as a sphere seen face on; < 0 pinches it. Each node inside the ellipse the block spans takes
+    the lattice's place at radius r ** (1 - amount) (r = its distance from the block's middle, 1 on the ellipse), so
+    the ellipse and everything outside it stay. Returns the displacement of every node ((n, 2)). The same as the
+    step-3 editor's "Cầu"."""
+    if not -0.9 <= amount <= 0.9:
+        raise ValueError("dome amount: between -0.9 and 0.9")
+    c0, c1, r0, r1 = block
+    G = P.reshape(rows + 1, cols + 1, 2)
+    D = np.zeros_like(G)
+    hi, hj = (c1 - c0) / 2, (r1 - r0) / 2
+    if hi < 1 or hj < 1 or not amount:
+        return D.reshape(-1, 2)
+    ic, jc = (c0 + c1) / 2, (r0 + r1) / 2
+    for j in range(r0, r1 + 1):
+        for i in range(c0, c1 + 1):
+            u, v = (i - ic) / hi, (j - jc) / hj
+            r = float(np.hypot(u, v))
+            if r <= 1e-9 or r >= 1:
+                continue
+            k = r ** (1 - amount) / r
+            x, y = ic + u * k * hi, jc + v * k * hj  # where on the lattice (fractional node) it takes its place
+            i0, j0 = min(int(np.floor(x)), cols - 1), min(int(np.floor(y)), rows - 1)
+            fx, fy = x - i0, y - j0
+            q = (G[j0, i0] * (1 - fx) * (1 - fy) + G[j0, i0 + 1] * fx * (1 - fy) + G[j0 + 1, i0 + 1] * fx * fy
+                 + G[j0 + 1, i0] * (1 - fx) * fy)
+            D[j, i] = q - G[j, i]
+    return D.reshape(-1, 2)
+
+
+def bend_spread(P: np.ndarray, cols: int, rows: int, block: tuple[int, int, int, int], axis: str,
+                bend: float = 0.0, spread: float = 0.0, straighten: float = 0.0) -> np.ndarray:
+    """The block's runs (each row of it with axis "rows", each column with "cols") bowed and/or spread, symmetric about
+    the run's middle, its two ends kept. bend: the middle pushed off the chord by this share of the chord's length
+    (+ toward the higher row / column index: a row bows down, a column right; a parabola 4u(1-u)). spread: the cells
+    at the middle grow by (1 + spread) and those at the ends shrink by (1 - spread) (-1 < spread < 1; the nodes slide
+    along the run, u -> u - spread sin(2 pi u) / (2 pi)). straighten (0..1): each node's offset off the chord taken
+    away by this share (1: the run a straight line, the nodes keeping their place along it). Returns the displacement of every node ((n, 2), 0 off the
+    block). The same as the step-3 editor's "Cong / giãn"."""
+    c0, c1, r0, r1 = block
+    G = P.reshape(rows + 1, cols + 1, 2)
+    D = np.zeros_like(G)
+    if axis not in ("rows", "cols"):
+        raise ValueError("axis: rows | cols")
+    if not -0.95 < spread < 0.95:
+        raise ValueError("spread: between -0.95 and 0.95")
+    if not 0 <= straighten <= 1:
+        raise ValueError("straighten: between 0 and 1")
+    runs = [(G[j, c0:c1 + 1], (j, slice(c0, c1 + 1))) for j in range(r0, r1 + 1)] if axis == "rows" else \
+        [(G[r0:r1 + 1, i], (slice(r0, r1 + 1), i)) for i in range(c0, c1 + 1)]
+    for run, at in runs:
+        n = len(run)
+        if n < 3:
+            continue
+        u = np.linspace(0, 1, n)
+        new = run.copy()
+        if straighten:
+            d = run[-1] - run[0]
+            ln2 = float(d @ d)
+            if ln2 > 1e-9:
+                t = (run - run[0]) @ d / ln2
+                new = run - straighten * (run - (run[0] + t[:, None] * d))
+        if spread:
+            s = np.clip(u - spread * np.sin(2 * np.pi * u) / (2 * np.pi), 0, 1) * (n - 1)
+            k = np.minimum(np.floor(s).astype(int), n - 2)
+            f = (s - k)[:, None]
+            new = new[k] * (1 - f) + new[k + 1] * f
+        if bend:
+            d = run[-1] - run[0]
+            ln = float(np.hypot(*d))
+            if ln > 1e-9:
+                nrm = np.array([-d[1], d[0]]) / ln  # a row going right: down; a column going down: left ...
+                if axis == "cols":
+                    nrm = -nrm  # ... so + bows a column toward the higher column index (right)
+                new = new + (bend * ln * 4 * u * (1 - u))[:, None] * nrm
+        D[at] = new - run
+    return D.reshape(-1, 2)
+
+
 def _block(op: dict, cols: int, rows: int) -> tuple[int, int, int, int]:
     cs = op.get("cols") or [0, cols]
     rs = op.get("rows") or [0, rows]
@@ -392,11 +922,14 @@ def _block(op: dict, cols: int, rows: int) -> tuple[int, int, int, int]:
 
 
 def _snap_moves(P: np.ndarray, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray | None,
-                block: tuple[int, int, int, int], max_px: float, vis=1.0) -> tuple[np.ndarray, np.ndarray, int]:
+                block: tuple[int, int, int, int], max_px: float, vis=1.0,
+                dart: dict | None = None) -> tuple[np.ndarray, np.ndarray, int]:
     """Where the seam (or a band's box) inside the block should move to land on the piece's edge: for points along
     it, the nearest edge px along the line's normal within max_px. (points st, displacement photo px, found)."""
     c0, c1, r0, r1 = block
     tgt = _polyline(target_st(seam, vis), step=0.004)
+    tgt = tgt[_off_dart(tgt, dart)]  # a cap's dart sides: sewn into the centre seam, not to snap onto the edge
+    tgt = printfile.lattice_open(tgt, dart, inverse=False)  # on the lattice (laid with the dart shut)
     s_lo, s_hi, t_lo, t_hi = c0 / cols, c1 / cols, r0 / rows, r1 / rows
     pad = 0.5 / max(cols, rows)
     sel = (tgt[:, 0] >= s_lo - pad) & (tgt[:, 0] <= s_hi + pad) & (tgt[:, 1] >= t_lo - pad) & (tgt[:, 1] <= t_hi + pad)
@@ -446,8 +979,40 @@ def _seam_field(cols: int, rows: int, sts: np.ndarray, moves: np.ndarray, iters:
     return D
 
 
+WARP_MIN_CELLS = 16  # a bend / spread / straighten / dome block spanning fewer cells: the lattice made finer first
+LATTICE_MAX = 80     # cells each way (service.print_grid's limit)
+
+
+def _catmull(A: np.ndarray, f: int, axis: int) -> np.ndarray:
+    """A lattice's nodes along `axis` made f times as many, through a Catmull-Rom curve (the old nodes kept, the new
+    ones on a smooth curve through them, not on the straight segments: the person, "đường dẫn không cong")."""
+    A = np.moveaxis(A, axis, 0)
+    n = A.shape[0] - 1
+    ext = np.concatenate([2 * A[:1] - A[1:2], A, 2 * A[-1:] - A[-2:-1]])  # ends carried on straight
+    out = []
+    for k in range(n):
+        p0, p1, p2, p3 = ext[k], ext[k + 1], ext[k + 2], ext[k + 3]
+        for m in range(f):
+            t = m / f
+            out.append(0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
+                              + (3 * p1 - p0 - 3 * p2 + p3) * t ** 3))
+    out.append(A[-1])
+    return np.moveaxis(np.stack(out), 0, axis)
+
+
+def refine_lattice(P: np.ndarray, cols: int, rows: int, fc: int, fr: int) -> np.ndarray:
+    """The grid with each cell split fc x fr (cols * fc, rows * fr), the new nodes on smooth curves through the old."""
+    G = np.asarray(P, np.float64).reshape(rows + 1, cols + 1, 2)
+    if fc > 1:
+        G = _catmull(G, fc, 1)
+    if fr > 1:
+        G = _catmull(G, fr, 0)
+    return G.reshape(-1, 2)
+
+
 def grid_ops(points, cols: int, rows: int, ops: list[dict], mask: np.ndarray | None = None,
-             seam: np.ndarray | None = None, vis=1.0) -> tuple[np.ndarray, list[dict]]:
+             seam: np.ndarray | None = None, vis=1.0, dart: dict | None = None,
+             refine: bool = False) -> tuple[np.ndarray, list[dict]]:
     """Edit a grid. Each op works on a block of lattice nodes `cols` [c0, c1], `rows` [r0, r1] (inclusive node
     indices, as labelled in grid_view; default all) with a soft `falloff` (cells) round it:
       move   {dx, dy}                     shift the block (photo px)
@@ -457,12 +1022,25 @@ def grid_ops(points, cols: int, rows: int, ops: list[dict], mask: np.ndarray | N
       smooth {strength? 0.5, edges? false} pull each node toward its neighbours' mean (unkinks a dragged grid);
                                           edges: border nodes too, along the border (corners stay)
       set    {nodes: [[c, r, x, y], ...]} put single nodes exactly at photo px (no falloff)
+      bend   {axis: rows|cols, amount}    bow each row (column) of the block, symmetric, ends kept: the middle off the
+                                          chord by amount x its length (+ down / right; 0.05 = a gentle dome)
+      spread {axis: rows|cols, amount}    slide the nodes along each row (column), symmetric, ends kept: the middle
+                                          cells x (1 + amount), the end cells x (1 - amount) (-0.95..0.95)
+      cover  {max_px? 8}                  nudge each node of the block (1-3 px steps, up to max_px) while that lowers
+                                          (folds, piece px outside the lattice + half the lattice px off the piece):
+                                          a band's tips / a corner the fit leaves bare (no falloff)
+    refine: a bend / spread / straighten / dome on a block under WARP_MIN_CELLS cells across first splits every cell
+    of the lattice (smoothly, up to LATTICE_MAX), so the warp has points enough to curve the lines - with few points
+    the lines stayed straight between nodes that only moved apart (the person on the cap's crown). The op's report
+    then has `lattice` [cols, rows]; the block indices of later ops are in the new numbering.
     Returns the new points and a report per op."""
     P = np.asarray(points, np.float64).copy().reshape(-1, 2)
     report = []
     common = {"op", "cols", "rows", "falloff"}
     known = {"move": {"dx", "dy"}, "affine": {"scale", "rotate", "dx", "dy", "center"}, "snap": {"max_px"},
-             "smooth": {"strength", "edges"}, "set": {"nodes"}}
+             "smooth": {"strength", "edges"}, "set": {"nodes"}, "cover": {"max_px"},
+             "bend": {"axis", "amount"}, "spread": {"axis", "amount"}, "straighten": {"axis", "amount"},
+             "dome": {"amount"}}
     for op in ops or []:
         kind = str(op.get("op", ""))
         extra = set(op) - common - known.get(kind, set())
@@ -470,6 +1048,16 @@ def grid_ops(points, cols: int, rows: int, ops: list[dict], mask: np.ndarray | N
             raise ValueError(f"{kind}: unknown key(s) {sorted(extra)}; it takes {sorted(known[kind] | common)}")
         c0, c1, r0, r1 = _block(op, cols, rows)
         fall = float(op.get("falloff", 2 if kind != "smooth" else 0))
+        grown = None
+        if refine and kind in ("bend", "spread", "straighten", "dome"):
+            fc = int(np.clip(np.ceil(WARP_MIN_CELLS / max(c1 - c0, 1)), 1, max(1, LATTICE_MAX // cols)))
+            fr = int(np.clip(np.ceil(WARP_MIN_CELLS / max(r1 - r0, 1)), 1, max(1, LATTICE_MAX // rows)))
+            if fc > 1 or fr > 1:
+                P = refine_lattice(P, cols, rows, fc, fr)
+                cols, rows = cols * fc, rows * fr
+                c0, c1, r0, r1 = c0 * fc, c1 * fc, r0 * fr, r1 * fr
+                fall *= max(fc, fr)
+                grown = [cols, rows]
         wgt = _block_weights(cols, rows, c0, c1, r0, r1, fall).reshape(-1, 1)
         if kind == "move":
             P += wgt * [float(op.get("dx", 0)), float(op.get("dy", 0))]
@@ -486,7 +1074,8 @@ def grid_ops(points, cols: int, rows: int, ops: list[dict], mask: np.ndarray | N
         elif kind == "snap":
             if mask is None:
                 raise ValueError("snap needs the piece's mask")
-            sts, mv, found = _snap_moves(P, cols, rows, mask, seam, (c0, c1, r0, r1), float(op.get("max_px", 30)), vis)
+            sts, mv, found = _snap_moves(P, cols, rows, mask, seam, (c0, c1, r0, r1), float(op.get("max_px", 30)), vis,
+                                         dart)
             if not found:
                 report.append({"op": kind, "found": 0, "note": "no edge within max_px along the seam in this block"})
                 continue
@@ -513,14 +1102,83 @@ def grid_ops(points, cols: int, rows: int, ops: list[dict], mask: np.ndarray | N
                 P[r * (cols + 1) + c] = (float(x), float(y))
                 n += 1
             report.append({"op": kind, "nodes": n})
+        elif kind == "cover":
+            if mask is None:
+                raise ValueError("cover needs the piece's mask")
+            core = np.flatnonzero(_block_weights(cols, rows, c0, c1, r0, r1, 0).reshape(-1) > 0)
+            P, rep = _cover(P, cols, rows, mask, core, float(op.get("max_px", 8)))
+            report.append({"op": kind, **rep})
+        elif kind in ("bend", "spread", "straighten", "dome"):
+            amt = float(op.get("amount", 0 if kind != "straighten" else 1))
+            if kind == "dome":
+                D = dome_warp(P, cols, rows, (c0, c1, r0, r1), amt)
+            else:
+                D = bend_spread(P, cols, rows, (c0, c1, r0, r1), str(op.get("axis", "rows")),
+                                bend=amt if kind == "bend" else 0.0, spread=amt if kind == "spread" else 0.0,
+                                straighten=amt if kind == "straighten" else 0.0)
+            # the nodes round the block follow the nearest block node's shift, fading over `falloff`
+            G = D.reshape(rows + 1, cols + 1, 2)
+            jj = np.clip(np.arange(rows + 1), r0, r1)[:, None]
+            ii = np.clip(np.arange(cols + 1), c0, c1)[None, :]
+            P = P + wgt * G[jj, ii].reshape(-1, 2)
+            report.append({"op": kind, **({} if kind == "dome" else {"axis": op.get("axis", "rows")}), "max_shift_px":
+                           round(float(np.hypot(*D.T).max()), 1), **({"lattice": grown} if grown else {})})
         else:
-            raise ValueError(f"op: move | affine | snap | smooth | set (got {kind!r})")
+            raise ValueError(f"op: move | affine | snap | smooth | set | cover | bend | spread | straighten | dome "
+                             f"(got {kind!r})")
     return P, report
 
 
 
 # --- scores 0..100 per build step, with what still fails (the app shows them; the agent reads the same numbers) ------
-PASS = 90  # a step or piece at or over this passes (the user: > 90 everywhere)
+PASS = 95  # a step or piece at or over this passes (the user: > 90 everywhere; 2026-12-08: "tăng chỉ số đánh giá lên, thật khắt khe")
+
+
+def _cover(P: np.ndarray, cols: int, rows: int, mask: np.ndarray, nodes, max_px: float = 8.0):
+    """Greedy: move single nodes (8 directions, 3 then 1.5 px, each at most max_px from where it started) while
+    (folds on the piece, uncovered px + spill px / 2) drops. Measured in a box round the moved nodes only."""
+    h, w = mask.shape
+    tris = printfile.grid_tris(cols, rows)
+    start = P.copy()
+    pad = 12
+    x0, y0 = np.floor(P[nodes].min(0) - pad - max_px).astype(int)
+    x1, y1 = np.ceil(P[nodes].max(0) + pad + max_px).astype(int)
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+    sub = mask[y0:y1, x0:x1]
+    near = cv2.dilate(mask.astype(np.uint8), np.ones((11, 11), np.uint8)).astype(bool)
+    # only the triangles touching the moved nodes change: the rest is measured once
+    touch = np.isin(tris, nodes).any(1)
+    T = tris[touch]
+
+    def cost(Q):
+        a, b, c = Q[T[:, 0]], Q[T[:, 1]], Q[T[:, 2]]
+        area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
+        tc = np.clip(np.round((a + b + c) / 3).astype(int), 0, (w - 1, h - 1))
+        folds = int((((area * sign) <= 1e-6) & near[tc[:, 1], tc[:, 0]]).sum())
+        hull = _tri_index(Q, tris, x0, y0, x1 - x0, y1 - y0) > 0
+        return (folds, float((sub & ~hull).sum() + 0.5 * (hull & ~sub).sum()))
+
+    A = P[tris[:, 1]] - P[tris[:, 0]]
+    B = P[tris[:, 2]] - P[tris[:, 0]]
+    sign = np.sign(np.median(A[:, 0] * B[:, 1] - B[:, 0] * A[:, 1])) or 1.0
+    cur = before = cost(P)
+    dirs = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
+    for _ in range(8):
+        better = False
+        for n in nodes:
+            for st in (3.0, 1.5):
+                for dx, dy in dirs:
+                    Q = P.copy()
+                    Q[n] += (dx * st, dy * st)
+                    if np.hypot(*(Q[n] - start[n])) > max_px:
+                        continue
+                    c = cost(Q)
+                    if c < cur:
+                        P, cur, better = Q, c, True
+        if not better:
+            break
+    moved = int((np.abs(P - start).max(1) > 1e-6).sum())
+    return P, {"nodes": moved, "folds": [before[0], cur[0]], "bare_px": [round(before[1]), round(cur[1])]}
 
 
 def _clamp(x: float) -> int:
@@ -537,19 +1195,45 @@ def score_white(c: dict) -> dict:
     return {"score": _clamp(sc), "ok": bool(c.get("ok")) and bool(sc >= PASS), "issues": issues}
 
 
-SPLIT_KINDS = {"bleed": "màu mảnh tràn sang mảnh khác", "jagged": "viền răng cưa", "ragged": "đường giáp mảnh nham nhở", "cloth_out": "vải sát mép chưa có mảnh", "wall_in": "tường / da sát mép bị tính là mảnh", "off_seam": "đường giáp lệch đường chỉ", "nick": "khía / gai 1-2 px ở viền",
+SPLIT_HARD = ("seam_inside", "seam_far")  # kinds that fail their piece at any count (a missing border; a border
+# 15-40 px beside its stitches over 60+ px, seamlines.far_lines)
+SPLIT_HARD_CAP = 80
+SPLIT_KINDS = {"bleed": "màu mảnh tràn sang mảnh khác", "jagged": "viền răng cưa", "ragged": "đường giáp mảnh nham nhở", "cloth_out": "vải sát mép chưa có mảnh", "wall_in": "tường / da sát mép bị tính là mảnh", "off_seam": "đường giáp lệch đường chỉ", "patch_off": "túi tô to hơn đường chỉ túi", "seam_inside": "đường chỉ chạy trong một mảnh: thiếu đường giáp (đầu tay áo / mặt dưới tay / dải thân sau tô nhầm)", "seam_far": "đường giáp chạy song song cách đường chỉ 15-40 px (labels_refine seam band ~40 / seam_graph_edit)","nick": "khía / gai 1-2 px ở viền",
                "wavy": "đường giáp gợn sóng", "island": "mảnh lẻ tách rời",
                "uneven": "bo (cổ / tay / gấu) rộng không đều", "off_edge": "viền mảnh lệch mép thật",
-               "fringe": "viền sót", "skin_in": "lấn vào da", "uncovered": "chỗ áo chưa có mảnh"}
+               "fringe": "viền sót", "skin_in": "lấn vào da",
+               "warm_in": "vật che ấm (đầu ngón tay, móng, tóc, tường ấm) bị tính là mảnh",
+               "uncovered": "chỗ áo chưa có mảnh"}
 
 
 def score_split(c: dict, garment_px: int) -> dict:
-    """Step 2 from split_check: flagged px against 1% of the garment (all flagged = 0)."""
+    """Step 2 from split_check: flagged px against 1% of the garment (all flagged = 0), and each piece on its own:
+    its flagged px against 1% of its area or SPLIT_PIECE_EDGE of its border px (at least SPLIT_PIECE_MIN) - a cuff
+    wrong all round hid in the whole garment's budget. The step passes only when the whole map and every piece pass."""
     flagged = c.get("flagged_px", 0)
     sc = 100 * (1 - flagged / max(1.0, 0.01 * garment_px))
+    pieces = {}
+    for p, v in (c.get("pieces") or {}).items():
+        n = v.get("px") or 0
+        if not n:
+            continue
+        budget = max(SPLIT_PIECE_MIN, 0.01 * n, SPLIT_PIECE_EDGE * (v.get("border") or 0))
+        ps = _clamp(100 * (1 - (v.get("flagged") or 0) / budget))
+        if any((v.get("by_kind") or {}).get(k) for k in SPLIT_HARD):
+            # a missing border is a wrong map however few px the stitch covers (round 34: a 97 px cap seam inside F,
+            # F 99 in a 2.1k px budget, the fit's left side 41 px off)
+            ps = min(ps, SPLIT_HARD_CAP)
+        worst = sorted((v.get("by_kind") or {}).items(), key=lambda kv: -kv[1])[:3]
+        pieces[p] = {"score": ps, "ok": bool(ps >= PASS), "flagged_px": v.get("flagged") or 0,
+                     "worst": {k: n_ for k, n_ in worst}}
     issues = [f"{SPLIT_KINDS.get(k, k)}: {n} px" for k, n in sorted((c.get("by_kind") or {}).items(), key=lambda kv: -kv[1]) if n]
+    bad = [p for p, v in pieces.items() if not v["ok"]]
+    if bad:
+        issues.insert(0, "mảnh chưa đạt: " + ", ".join(
+            f"{p} {pieces[p]['score']:.0f} ({pieces[p]['flagged_px']} px: "
+            + ", ".join(f"{SPLIT_KINDS.get(k, k)} {n}" for k, n in pieces[p]['worst'].items()) + ")" for p in bad))
     issues += [f"vùng {t['box']} (điểm lỗi {t['score']:.0f})" for t in (c.get("top") or [])[:5]]
-    return {"score": _clamp(sc), "ok": bool(sc >= PASS), "issues": issues}
+    return {"score": _clamp(sc), "ok": bool(sc >= PASS and not bad), "issues": issues, "pieces": pieces}
 
 
 def print_defects(m: np.ndarray, uv: np.ndarray, on: np.ndarray) -> dict | None:
@@ -575,6 +1259,10 @@ def print_defects(m: np.ndarray, uv: np.ndarray, on: np.ndarray) -> dict | None:
     if not ok.any():
         return out
     md = float(np.median(det[ok]))
+    # the whole piece mirrored: the flips below are against the piece's own usual turn, so a print turned over
+    # everywhere (a sleeve's sides swapped) shows no flip px - photo and canvas are both y-down and the camera sees
+    # the cloth's outside, so the map keeps its turn (det > 0)
+    out["mirrored"] = md < 0
     sign = np.sign(md) or 1.0
     step = np.maximum(np.hypot(*dx.transpose(2, 0, 1)), np.hypot(*dy.transpose(2, 0, 1)))
     med = float(np.median(step[ok])) or 1e-9
@@ -594,7 +1282,28 @@ def print_field(m: np.ndarray, uv: np.ndarray, on: np.ndarray) -> dict:
     if d is None:
         return {"piece_px": int((on & ~np.isnan(uv[..., 0])).sum()), "flip_px": 0, "tear_px": 0}
     return {"piece_px": int(d["valid"].sum()), "flip_px": int(d["flip"].sum()), "tear_px": int(d["tear"].sum()),
-            "squeezed_px": int(d["squeezed"].sum()), "stretched_px": int(d["stretched"].sum())}
+            "squeezed_px": int(d["squeezed"].sum()), "stretched_px": int(d["stretched"].sum()),
+            "warp_spot_px": warp_spot(d["squeezed"] | d["stretched"]), "mirrored": bool(d.get("mirrored", False))}
+
+
+WARP_SPOT_PX = 1200  # one squeezed / stretched spot this large (and WARP_SPOT_SHARE of the piece) fails the piece
+WARP_SPOT_SHARE = 0.002
+
+
+def warp_spot(mask: np.ndarray, gap: int = 9) -> int:
+    """px of the largest squeezed / stretched spot (px grouped as defect_clusters does). Spread thin over a big piece,
+    4x warp hides under the 2% bar; packed in one place it shows: the print crushed flat in the corner under a hand
+    (gen0024 F, 2.7k px = 0.6%) or a row smeared under a hoodie's hood (gen0018 B, 15.9k px = 3%), both scored 96-98.
+    On 14 other samples the largest spot that looked right was 731 px."""
+    if not mask.any():
+        return 0
+    grown = cv2.dilate(mask.astype(np.uint8), np.ones((gap, gap), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(grown, connectivity=8)
+    best = 0
+    for i in range(1, n):
+        x, y, w, h, _a = stats[i]
+        best = max(best, int((mask[y:y + h, x:x + w] & (lab[y:y + h, x:x + w] == i)).sum()))
+    return best
 
 
 DEFECT_COLORS = {"flip": (255, 0, 255), "tear": (255, 0, 0), "squeezed": (0, 140, 255), "stretched": (255, 200, 0)}
@@ -625,10 +1334,26 @@ def defect_clusters(masks: dict, min_px: int = 12, gap: int = 9) -> list[dict]:
     return out
 
 
+FIT_FLIP_MAX = 0.0005  # share of a piece's print px flipped / torn it may have (was 0.001)
+FIT_COVER_MIN = 0.99  # the least share of a piece's px with print (was 0.985)
+FLIP_NOTE_PX = 20  # flipped print px below this are not listed as an issue (they still cost score)
+
+
+RIGID_TOL_PIECES = ("crown", "brim", "brimunder")  # a cap's stiff pieces: the seam off the edge judged by share
+RIGID_TOL = 0.012  # of the piece's width, on top of the px bars below: the person's own brim on cap10table (2026-12-09)
+# sat 4-6 px inside a ~930 px brim's soft rolled rim and 11 px over the crown at one corner - invisible, it looked
+# better than the machine's - and scored 75 ("tôi kéo đẹp hơn mà điểm chấm lại thấp"); the px bars were set on
+# garments' seams, where 6 px off shows
+
+
+SEAM_OUT_TOL = 6.0  # px the seam may lie outside the piece's edge (seam allowance) and count as on it
+
+
 def score_grid(c: dict) -> dict:
     """Step 3, one piece, from grid_check: coverage, seam on the edge, and how the print comes out on the piece's
     pixels (flips, tears: what shows); the lattice's own folds count a little (off the print they do not show)."""
-    med = (c.get("seam_to_edge_px") or {}).get("median") or 0
+    tol = float(c.get("seam_tol") or 0)
+    med = max(0.0, ((c.get("seam_to_edge_px") or {}).get("median") or 0) - tol)
     pr = c.get("print") or {}
     n = max(1, pr.get("piece_px") or c.get("piece_px") or 1)
     bad = (pr.get("flip_px", 0) + pr.get("tear_px", 0)) / n
@@ -639,22 +1364,87 @@ def score_grid(c: dict) -> dict:
     measured = "flip_px" in pr  # the print itself was measured: the lattice's folds / uneven cells are only a hint
     sc -= 3000 * bad
     sc -= 4 * max(0.0, med - 3)
-    sc -= 0.5 * max(0.0, ((c.get("seam_to_edge_px") or {}).get("p90") or 0) - 10)
+    sc -= 0.5 * max(0.0, ((c.get("seam_to_edge_px") or {}).get("p90") or 0) - 10 - tol)
     # one side far off (the neckline 60 px low) hides in the median of the whole seam: the worst side counts too
     side, worst = max(((k, v.get("median_px", 0)) for k, v in (c.get("sides") or {}).items()),
                       key=lambda kv: kv[1], default=(None, 0))
+    worst = max(0.0, worst - tol)
     sc -= min(40.0, 2.5 * max(0.0, worst - 4))
     if not measured:
         sc -= min(15, 1.5 * c.get("folds", 0)) + 8 * max(0.0, c.get("stretch", 1) - 4)
-    issues = [i for i in (c.get("issues") or []) if not (measured and ("tam giác lưới bị gập" in i or "ô lưới không đều" in i))]
-    if worst > 4:
+    # nodes bunched into one point: the lattice is broken even where the print is right (it shows in the editor and a
+    # saved grid keeps it) - always counts
+    sc -= min(40.0, 2.0 * c.get("bunched", 0))
+    mirrored = bool(pr.get("mirrored"))
+    if mirrored:  # the whole print turned over (numbers read backwards): no flip px show it, the piece is wrong
+        sc -= 60
+    issues =[i for i in (c.get("issues") or []) if not (measured and ("tam giác lưới bị gập" in i or "ô lưới không đều" in i))]
+    if worst > 4 and side != "run":  # the run has its own line (grid_check)
         issues.append(f"cạnh {side}: đường may lệch mép {worst:.0f} px")
     if warp > 0.02:
         issues.append(f"bản in bị bóp / giãn quá 4 lần ở {warp:.0%} mảnh (bóp {pr.get('squeezed_px', 0)} px, "
                       f"giãn {pr.get('stretched_px', 0)} px)")
-    if pr.get("flip_px"):
-        issues.append(f"bản in bị lật (soi gương) ở {pr['flip_px']} px của mảnh")
+    # a few stray px (a seam's corner, a fold's tip) still count in the score and the 0.1% bar, but listing them as an
+    # issue sent agents hunting for a flip they could not find (6-9 px on F/R of a dozen samples): only a real spot
+    if (pr.get("flip_px") or 0) >= FLIP_NOTE_PX or (pr.get("flip_px") and bad >= 0.001):
+        issues.append(f"bản in bị lật ở {pr['flip_px']} px của mảnh (cục bộ; xem print_review)")
     if pr.get("tear_px"):
         issues.append(f"bản in bị kéo rách / nhoè ở {pr['tear_px']} px")
-    return {"score": _clamp(sc), "ok": bool(sc >= PASS and bad < 0.001 and c.get("coverage", 1) >= 0.985),
+    if mirrored:
+        issues.append("cả mảnh in ngược (soi gương: số đọc ngược), hai cạnh của mảnh bị ghép đảo")
+    spot = pr.get("warp_spot_px") or 0
+    spot_off = spot >= WARP_SPOT_PX and spot / n >= WARP_SPOT_SHARE
+    if spot_off:
+        sc -= min(30.0, 10 + spot / 500)
+        issues.append(f"một cụm bản in bị bóp / giãn quá 4 lần {spot} px liền ({spot / n:.1%} mảnh; warp_spot): "
+                      f"xem print_review, ô vuông bị ép dẹt ở một chỗ")
+    run = ((c.get("sides") or {}).get("run") or {})
+    run_off = (run.get("median_px") or 0) > RUN_FAIL + tol
+    npl = c.get("neck_pull") or {}
+    neck_off = (npl.get("share") or 0) > NECK_PULL_FAIL
+    if neck_off:
+        sc -= min(30.0, 600 * (npl["share"] - NECK_PULL_FAIL) + 10)
+    sag_off = bool(npl.get("front")) and (npl.get("share") or 0) < -NECK_SAG_FAIL
+    if sag_off:
+        sc -= min(30.0, 600 * (-npl["share"] - NECK_SAG_FAIL) + 10)
+    sw = c.get("shoulder_wing") or {}
+    wing_off = (sw.get("share") or 0) > SHOULDER_WING_FAIL
+    if wing_off:
+        sc -= min(30.0, 300 * (sw["share"] - SHOULDER_WING_FAIL) + 10)
+        if not any("shoulder_wing" in i for i in issues):
+            issues.append(f"hàng vai dốc ngược lên đỉnh vai ({sw['share']:.3f}; shoulder_wing)")
+    rev = c.get("row_even") or {}
+    rows_off = (rev.get("ratio") or 0) > ROW_EVEN_FAIL
+    if rows_off:
+        sc -= min(30.0, 50 * (rev["ratio"] - ROW_EVEN_FAIL) + 10)
+        if not any("row_even" in i for i in issues):
+            issues.append(f"các hàng thân cao không đều (gấp {rev['ratio']:.2f}; row_even)")
+    hn = c.get("hood_neck") or {}
+    hood_off = (hn.get("wide") or 0) > HOOD_NECK_WIDE
+    if hood_off:
+        sc -= min(30.0, 60 * (hn["wide"] - HOOD_NECK_WIDE) + 10)
+        if not any("hood_neck" in i for i in issues):
+            issues.append(f"đường cổ bị kéo rộng tới mép mũ (gấp {hn['wide']:.2f} lần; hood_neck)")
+    if tol:  # within a stiff piece's share: grid_check's px-bar lines no longer stand
+        issues = [i for i in issues if not ((med <= 3 and "lệch mép mảnh" in i) or (not run_off and "sides.run" in i))]
+    if run_off and not any("sides.run" in i for i in issues):  # a short seam (the neckline's bottom) off as a whole
+        issues.append(f"đoạn đường may lệch mép {run['median_px']:.0f} px liền quanh {run.get('worst_at')} (sides.run)")
+    return {"score": _clamp(sc), "ok": bool(sc >= PASS and bad < FIT_FLIP_MAX and c.get("coverage", 1) >= FIT_COVER_MIN
+                                            and not c.get("bunched") and not mirrored and not run_off
+                                            and not neck_off and not sag_off and not wing_off and not hood_off and not spot_off and not rows_off),
             "issues": issues}
+
+
+MISSING_MIN_PX = 100  # px of a panel on the map: fewer is a stray speck, not a piece the template should have
+
+
+def missing_pieces(lab: np.ndarray, built: list[str]) -> list[str]:
+    """Panels painted on the map (labels.png, >= MISSING_MIN_PX px) with no piece in the built template (cuff counts
+    as built when cuffL / cuffR is)."""
+    from fullprint.layers import NAMES
+    counts = np.bincount(np.asarray(lab).ravel(), minlength=len(NAMES) + 1)
+    out = []
+    for i, name in enumerate(NAMES):
+        if counts[i + 1] >= MISSING_MIN_PX and not any(b == name or b.startswith(name) for b in built):
+            out.append(name)
+    return out

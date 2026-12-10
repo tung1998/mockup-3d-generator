@@ -21,7 +21,8 @@ def parser() -> argparse.ArgumentParser:
     imp.add_argument("template", type=Path)
     imp.add_argument("--root", type=Path, default=None, help=root_help)
     pt = sub.add_parser("print-template", help="split a printer's template PSD (AOP-<kind>-template.psd) into "
-                                               "<root>/print-templates/<kind>/: seam boxes, overlays, sample design")
+                                               "<root>/print-templates/<kind>/: seam boxes, overlays, sample design; or a "
+                                               "flat PNG of the pieces with --kind cap")
     pt.add_argument("psd", type=Path, nargs="+")
     pt.add_argument("--kind", default=None, help="default: from the file name (AOP-<kind>-template.psd)")
     pt.add_argument("--root", type=Path, default=None, help=root_help)
@@ -56,10 +57,15 @@ def main(argv=None) -> int:
         uvicorn.run(create_app(root, args.read_root, token), host=args.host, port=args.port)
         return 0
     if args.cmd == "print-template":
-        from fullprint.printfile import import_psd
+        from fullprint.printfile import OUTLINE_KINDS, import_outline_png, import_psd
 
         for psd in args.psd:
-            spec = import_psd(psd, root, args.kind if len(args.psd) == 1 else None)
+            if psd.suffix.lower() == ".png":
+                if args.kind not in OUTLINE_KINDS:
+                    raise SystemExit(f"a PNG template needs --kind {' | '.join(OUTLINE_KINDS)}")
+                spec = import_outline_png(psd, root, args.kind)
+            else:
+                spec = import_psd(psd, root, args.kind if len(args.psd) == 1 else None)
             print(f"{spec['kind']}: {', '.join(spec['pieces'])} -> {root / 'print-templates' / spec['kind']}")
         return 0
     from fullprint.service import AopError, Service

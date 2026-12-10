@@ -24,14 +24,22 @@ moves nodes. Every save publishes the template, so the app and renders use it at
 
 Numbers: `coverage` (>= 0.99), `folds` (0), `stretch` (<= 4), `seam_to_edge_px` median / p90, and `sides`
 (right, bottom-right, bottom, ... around the piece's centre) each with `median_px`, `shift` [dx, dy] = the median
-move from the seam to the edge there, `worst_at` photo px. `issues` lists what fails; `ok` = none.
+move from the seam to the edge there, `worst_at` photo px. `issues` lists what fails. `ok` is the SAME verdict
+`scores` step=fit gives the piece (`verdict`: score, issues - it also weighs the print: flips, squeeze > 2%,
+one squeezed / stretched spot >= 1200 px and 0.2% of the piece (`print.warp_spot_px`: squares crushed flat in one
+corner - under a hand, below a hood; find it as print_review's blue spot n=1), mirrored, neck_pull, bunched); `lattice_ok` is the lattice-only answer. Bunched nodes come with `bunched_at`
+[{c, r, x, y}]: smooth / set exactly those nodes. When no op fixes it, record it with `agent_feedback` kind=grid.
 
 ## Procedure
 
 0. Sleeves (L, R): the machine's own fit is a harmonic map through the piece's mesh - armhole, cuff and both sides
    laid on their seams, folding nowhere, a bent arm too. A saved lattice grid folds at a bent elbow. So first
-   `grid_reset` the sleeve and read `scores` step=fit and `print_review` piece: if the sleeve scores >= 90 and the
-   squares look right, stop there (do not save a grid); edit a grid only for what the machine fit gets wrong.
+   `grid_reset` the sleeve and read `scores` step=fit and `print_review` piece: if the sleeve's `ok` is true (not
+   just its score >= 95: any flip / tear px over 0.05% of the piece, or under 99% covered, fails it) and the squares look right, stop there
+   (do not save a grid); edit a grid only for what the machine fit gets wrong. A few flip spots (magenta) of the
+   machine fit at a corner or edge (round 20 R: 47 px, score 91, not ok): `grid_auto` the sleeve, then `{op: smooth}`
+   / `{op: cover}` on the block round each spot, keep it only if `ok` turns true and nothing else got worse, else
+   `grid_reset` and report `not ok` with the spots - never end `ok` on a piece whose `ok` is false.
 1. `grid_auto` template_id piece: the machine's fit (15 x 19 lattice, bands 24 x 4). Read the picture and numbers.
    Then pull the seam onto the edge in passes, far to near: `grid_edit` `[{op: snap, max_px: 130}]`, then 40, then
    20 - after each, keep it only if `seam_to_edge_px.median` dropped and `folds` / `coverage` did not get worse and
@@ -45,8 +53,23 @@ move from the seam to the edge there, `worst_at` photo px. `issues` lists what f
    - A side off by more (`shift` large, snap found nothing): `{op: move, cols, rows, dx, dy, falloff: 3-6}` with
      dx, dy from that side's `shift`, then snap that block again.
    - The whole template too big / small / turned: `{op: affine, scale, rotate, dx, dy}` (no block = all nodes).
+   - Rows (columns) that should curve the same way across the piece - a dome, a brim, the chest's rows following
+     the body - or squares too even where the view foreshortens the sides: `{op: bend, axis: rows|cols, amount}`
+     (the middle off the chord by amount x its length, + down / right, 0.03-0.1) and `{op: spread, axis, amount}`
+     (the middle cells x (1 + amount), the end ones x (1 - amount)); both symmetric, each run's ends kept, on a block
+     (`cols`, `rows`) or all. Check `grid_check` after: the seam must stay on the edge.
+   - A rounded surface (a cap's crown, a chest, a shoulder) printed flat - the squares the same size to the rim:
+     `{op: dome, amount: 0.2-0.5}` on the block over the bulge (the middle squares grow, those toward the rim shrink;
+     < 0 pinches). On a small block the lattice is made finer first (the report's `lattice`): read the new c / r
+     numbers in `grid_check` before the next op. Rows bowed where the photo's rows run straight: `{op: straighten, axis, amount: 0..1}`.
    - Folds or kinks (tangled lines, squares flipped): `{op: smooth, cols, rows, strength: 0.5, falloff: 1}` on the
      tangled block; repeat 2-3 times, or move the block back by hand.
+   - Piece px left bare (magenta) at a band's tips or a corner, the seam numbers already fine: `{op: cover, cols,
+     rows}` on the block round it (nodes nudged only while the bare px drop and nothing folds). dfe2 collar tips:
+     304 -> 71 bare px, score 78 -> 99. Do not drag tip nodes by hand: it folded the tip every time.
+   - A `warp_spot` (squares crushed flat in one place, blue in print_review): the lattice rows there run together -
+     at a corner the frame cuts, `{op: cover}` then `{op: smooth, strength: 0.5}` on the block round it; a spot a
+     saved grid made, `grid_reset` and compare. No op removes it: report `not ok` with the spot's box.
    - Worse after an edit: `grid_undo` (30 steps).
 4. Stop the seam edits when `ok`, or after ~10 edits without progress, and go to step 5. Do not chase the last 1-2 px:
    the piece's mask itself is only that exact.
@@ -58,10 +81,29 @@ move from the seam to the edge there, `worst_at` photo px. `issues` lists what f
      zoom with a smaller `box` and `scale` 2-3 to read exactly, a few boxes for a big piece). Skip labels hidden,
      cut or doubtful; skip a number that appears twice or does not belong to this piece (a cuff showing BO7 when the
      sleeve's rib ends at BO6). Aim for 15-40 labels spread over the piece.
-   - `grid_labels` piece labels=[{label, x, y}, ...] (local: true, the default). It keeps the grid's place (from the
-     seams) and takes only how the squares bend with the folds (needs >= 6 labels); `trend_left_out_px` is the overall drift the
-     image model added - expected, ignore it. Then look: squares should bend with the folds, the green seam still on
-     the red edge, `folds` 0. Worse (folds, seam off, twisted squares): `grid_undo`.
+   - F / B / L / R: `grid_labels` piece mode=bend labels=[{label, x, y}, ...] (bends the machine fit, saves no
+     lattice; other pieces: the default local mode). Then look: squares should bend with the folds, the green seam
+     still on the red edge, `folds` 0, `bunched` 0, no `neck_pull` / `neck_sag` issue, no `hood_neck` issue (a hoodie's front: the neckline hides inside the hood, never laid on its edge). Worse (folds, seam off, twisted squares, print_review worse):
+     `grid_undo`, then `grid_reference_skip` piece reason=<what was wrong, with numbers>.
+   - `grid_check` `bend` says whether a reference bend is in force (`labels` > 0) or was dropped (`skip`): read it
+     after `grid_reference_skip` instead of guessing from the score (round 26 F).
+   - A bend replaces a grid you saved in steps 1-4 (it bends the machine fit, not your lattice): when you saved one
+     (snap, cover), compare first - if every readable label sits within ~15 px of its NOW spot, there is nothing to
+     bend: `grid_reference_skip` at once with that number (round 24 F bent, lost its snap, fell 96 -> 88, then redid
+     the snap). Otherwise bend, and if `ok` turns false only because the saved fix is gone, `grid_undo` and skip.
+     A bend that scores lower than the saved grid is not kept: the reply has `kept_previous: true` and
+     `tried_score`, your saved grid and the old labels are back - never redo grid_auto / your edits; skip with
+     that score as the reason (round 31 F redid its grid after each bend, 19 turns).
+   - A hoodie's front with a good reference (the person, 2026-12-08: the reference hides the neckline inside the hood, its rows lie level under the hood's edge, while the machine pins the neck on that edge - `hood_neck` > 1.3): bend with `keep_trend=true` so the reference's overall shift is taken too. Do not skip a reference only because "the bend took only the overall shift" - that shift is the correction; compare `hood_neck` / `neck_pull` before and after, and keep the better.
+   - `row_even` > 1.3 (a body's rows much taller in one half than the other: the machine pinned an armpit far off,
+     arms hanging close to the body; round 30 B 1.45, ~140 px rows to the armpits, ~80 px below): the piece is NOT ok
+     even at score 99 - the reference's evenly spaced rows are the correction. Bend (try `keep_trend=true` too) and
+     compare `row_even` before and after; if no bend brings it under 1.3 without breaking the seams, report not ok
+     with the numbers and add an `agent_feedback` row (kind grid). Never call it ok on the score alone.
+   - **Never end a F / B / L / R run without a decision**: bent (labels kept) or `grid_reference_skip` with the reason
+     (Codex drew this piece's squares wrong - which ones -, or the bend made the print worse - by how much). `scores`
+     step=reference fails while a piece has neither (the person: "đều thiếu bước Ảnh lưới tham chiếu" - rounds drew
+     the picture and silently used nothing).
    - `dropped` labels disagreed with their neighbours (misread or wrong on the picture): fine, unless most were.
 
 ## Rules
@@ -73,7 +115,11 @@ move from the seam to the edge there, `worst_at` photo px. `issues` lists what f
   change the sleeve's turn yourself (the reference step sets it).
 - Last look, always: `print_review` piece - the numbered squares as they really print, defects tinted and
   numbered. A spot with flips (magenta) or tears (red) is a fault to fix; a square repeated, turned or out of order
-  is one too, even when the numbers pass.
+  is one too, even when the numbers pass. Numbers reading backwards over the whole piece = the print mirrored
+  (`print.mirrored`, the piece fails): a code fault of the machine fit, not something to skip the reference for -
+  report it.
+- A fault no tool here fixes (the machine fit broken by a pose: an arm splitting the body, landmarks wrong): report
+  `not ok` with the cause and stop; do not try `grid_labels` free / pinned on a broken fit (round 14: 341 folds).
 
 ## Report (a few lines)
 

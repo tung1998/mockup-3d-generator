@@ -294,6 +294,35 @@ def test_harmonic_tee_sleeve_finds_its_opening_without_a_cuff():
     assert np.allclose(T[bottom, 1], 1000, atol=15)
 
 
+def test_pocket_fit_lays_its_outline_on_the_templates_without_folds():
+    # a kangaroo pocket in the photo (a trapezoid, narrow top) onto the template's pocket outline (a trapezoid too):
+    # every edge vertex lands on the template's outline, corners on corners, nothing folds
+    from fullprint.template import TriMesh
+    xs, ys = np.linspace(0, 1, 9), np.linspace(0, 1, 7)
+    pts = [(float(100 + 60 * (1 - y) + u * (300 - 120 * (1 - y))), float(500 + 200 * y)) for y in ys for u in xs]
+    nx = len(xs)
+    tris = []
+    for r in range(len(ys) - 1):
+        for c in range(nx - 1):
+            i = r * nx + c
+            tris += [(i, i + 1, i + nx + 1), (i, i + nx + 1, i + nx)]
+    mesh = TriMesh(base=pts, points=pts, rest=[(u, y) for y in ys for u in xs], triangles=tris, boundary=[])
+    poly = [(1200, 0), (1800, 0), (2000, 600), (2000, 800), (1000, 800), (1000, 600)]
+    box = [1000, 0, 1000, 800]
+    assert "pocket" in printfile.HARMONIC and printfile.FIT_PART["pocket"] == "pocket"
+    T = printfile.harmonic_fit(poly, box, mesh, "pocket")
+    assert T is not None
+    P = np.asarray(pts)
+    tl = int(np.argmin(P[:, 0] + P[:, 1]))
+    br = int(np.argmax(P[:, 0] + P[:, 1]))
+    assert np.allclose(T[tl], (1200, 0), atol=25) and np.allclose(T[br], (2000, 800), atol=25)
+    bottom = [i for i, (x, y) in enumerate(pts) if y == 700]
+    assert np.allclose(T[bottom, 1], 800, atol=8)
+    a, b, c = T[np.asarray(tris)[:, 0]], T[np.asarray(tris)[:, 1]], T[np.asarray(tris)[:, 2]]
+    area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
+    assert (np.sign(area) == np.sign(np.median(area))).all()
+
+
 def test_boundary_loop_passes_through_a_pinch_vertex():
     import numpy as np
     from fullprint import printfile

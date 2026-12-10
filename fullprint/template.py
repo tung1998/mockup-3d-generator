@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 Point = tuple[float, float]
 PIECE_RE = r"^[A-Za-z][A-Za-z0-9_-]{0,15}$"
-CODES = ("F", "B", "L", "R", "collar", "cuff", "hem", "hood", "pocket", "other")
+CODES = ("F", "B", "L", "R", "collar", "cuff", "hem", "hood", "pocket", "crown", "brim", "brimunder", "other")
 SEAM_TOL_PX = 0.75     # two boundary vertices closer than this (photo px) are the same seam vertex
 SEAM_TOL_UNITS = 1e-3  # their pattern points must agree within this
 

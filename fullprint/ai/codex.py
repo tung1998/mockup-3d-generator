@@ -38,6 +38,7 @@ from fullprint.ai import usage
 from fullprint.ai.gemini import GeminiError
 
 EFFORT = "medium"  # codex default reasoning when the step does not ask for one
+IMAGE_TRIES = 2  # runs of `codex exec` per picture before giving up (an empty run fails a 0đ job for nothing)
 # Runner(args, stdin, cwd) -> (returncode, stdout, stderr)
 Runner = Callable[[list[str], str, Path], tuple[int, str, str]]
 
@@ -187,12 +188,15 @@ class CodexClient:
             for n in names[:len(images)]:
                 args += ["-i", str(tmp / n)]
             args.append("-")
-            code, stdout, err = self.runner(args, IMAGE_PROMPT.format(what=what, prompt=prompt, out=out), tmp)
-            found = out if out.is_file() else None
-            thread = _thread_id(stdout)
-            if found is None and thread:  # Codex did not copy it: take what the tool saved for this thread
-                saved = sorted((generated_images_dir() / thread).glob("*.png"), key=lambda p: p.stat().st_mtime)
-                found = saved[-1] if saved else None
+            for _ in range(IMAGE_TRIES):  # Codex sometimes exits at once with nothing but "Reading prompt from stdin"
+                code, stdout, err = self.runner(args, IMAGE_PROMPT.format(what=what, prompt=prompt, out=out), tmp)
+                found = out if out.is_file() else None
+                thread = _thread_id(stdout)
+                if found is None and thread:  # Codex did not copy it: take what the tool saved for this thread
+                    saved = sorted((generated_images_dir() / thread).glob("*.png"), key=lambda p: p.stat().st_mtime)
+                    found = saved[-1] if saved else None
+                if found is not None:
+                    break
             if found is None:
                 raise CodexError(f"codex made no image: {_failure(stdout, err) if code else 'no file saved'}")
             result = Image.open(found).convert("RGB")

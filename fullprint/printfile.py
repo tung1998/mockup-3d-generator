@@ -1712,7 +1712,7 @@ def body_harmonic_fit(polygon, box, mesh, piece: str, labels) -> np.ndarray | No
         ln_ = np.r_[0, np.cumsum(np.hypot(*np.diff(hood_tgt, axis=0).T))]
         ramp = np.minimum(1.0, np.minimum(ln_, ln_[-1] - ln_) / max(0.1 * ln_[-1], 1e-9))
         hood_tgt[:, 1] += margin * ramp
-    def solve(comb):
+    def solve(comb, rows=None):
         val = np.zeros((len(photo), 2))
         fixed = []
         size = float(np.hypot(*(xy.max(0) - xy.min(0))))
@@ -1817,9 +1817,19 @@ def body_harmonic_fit(polygon, box, mesh, piece: str, labels) -> np.ndarray | No
         if len(rest):
             val[rest] = f(photo[rest])
             fixed = np.r_[fixed, rest]
-        if BODY_WEIGHTS == "uniform":
-            return _tutte(tris, val, fixed)
-        return _tutte_w(tris, val, fixed, photo, BODY_WEIGHTS)
+        def tut(v, fx):
+            return _tutte(tris, v, fx) if BODY_WEIGHTS == "uniform" else _tutte_w(tris, v, fx, photo, BODY_WEIGHTS)
+        out = tut(val, fixed)
+        if rows is not None:
+            # the rows from the neck's bottom down to the armpits run parallel to the chest's (_straight_rows): those
+            # vertices' template y set, the rest (the shoulders above, the body below) solved again round them
+            idx, yv = rows
+            idx = np.setdiff1d(idx, loop)
+            if len(idx):
+                v2 = out.copy()
+                v2[idx, 1] = yv[np.searchsorted(rows[0], idx)]
+                out = tut(v2, np.union1d(fixed, idx))
+        return out
 
     T = solve({})
     # not under a hood seen from behind: its run along the back is no neckline (gen0018 B: 84 -> 34); a back neck
@@ -1829,7 +1839,89 @@ def body_harmonic_fit(polygon, box, mesh, piece: str, labels) -> np.ndarray | No
         comb = _level_runs(T, photo, xy, lp, tl, lt, by_row=ARMHOLE_BY_ROW and _base(piece) == "F")
         if comb:
             T = solve(comb)
+            if STRAIGHT_ROWS and _base(piece) == "F":
+                rows = _straight_rows(T, photo, xy, lp, tl, lt)
+                if rows is not None:
+                    T = solve(comb, rows)
     return T
+
+
+STRAIGHT_ROWS = False  # a front's rows from the neck's bottom to the armpits laid parallel to the chest's (the person,
+# 2026-12-10: "lỗi ở cổ": by the harmonic map alone the rows under the collar bowed after the neckline's U)
+
+
+def _straight_rows(T, photo, xy, lp, tl, lt):
+    """(vertex ids sorted, template y) for the vertices between the neck's bottom and the armpits' row: each the
+    template y of the row through it, every row shaped like the armpits' row of T and spaced as _row_shares spaces
+    them on the armhole (evenly from the neck's bottom, with a share of T's own middle). None when not found."""
+    r = _rows_of(T, photo, xy, lp, tl, lt)
+    if r is None:
+        return None
+    p_nb, y_nb, y_ap, row_x, row_y, fy = r
+    # every row shaped like a chest row (as neck_pull judges them), not the armpits' row: that one dips at the sides
+    # into the armholes, and rows like it bowed up under the neck
+    ch = _rows_of(T, photo, xy, lp, tl, lt, level=y_nb + STRAIGHT_CHEST * float(np.ptp(tl[:, 1])))
+    sx, sy = (ch[3], ch[4]) if ch is not None else (row_x, row_y)
+    def rowf(x):
+        return np.interp(x, sx, sy)
+    x_c = p_nb[0]
+    y0, y1 = p_nb[1], float(np.interp(x_c, row_x, row_y))
+    if y1 - y0 < 4:
+        return None
+    yc = photo[:, 1] - (rowf(photo[:, 0]) - rowf(x_c))
+    ins = (photo[:, 0] >= max(row_x.min(), sx.min())) & (photo[:, 0] <= min(row_x.max(), sx.max())) & (yc >= y0) & (yc <= y1)
+    idx = np.flatnonzero(ins)
+    if len(idx) < 8:
+        return None
+    yt = y_nb + (y_ap - y_nb) * (yc[idx] - y0) / (y1 - y0)
+    yf = fy(np.full(len(idx), x_c), yc[idx])
+    yt = np.where(np.isfinite(yf), (1 - ARMHOLE_ROW_MIX) * yt + ARMHOLE_ROW_MIX * yf, yt)
+    # eased into T by the piece's edge: the armhole keeps its own points, a hard switch kinked the rows there
+    from scipy.spatial import cKDTree
+    edge = np.ones(len(xy), bool)
+    edge[_span(len(xy), lp["neckR"], lp["neckL"])] = False  # not the neckline: right under it is where rows bowed
+    d, _ = cKDTree(xy[edge]).query(photo[idx])
+    w = np.clip(d / max(STRAIGHT_EASE * float(row_x.max() - row_x.min()), 1e-9), 0, 1)
+    w = w * w * (3 - 2 * w)
+    yt = w * yt + (1 - w) * T[idx, 1]
+    return idx, yt
+
+
+STRAIGHT_CHEST = 0.3  # _straight_rows: the rows shaped like the row this share of the piece's height under the neck
+STRAIGHT_EASE = 0.12  # _straight_rows: eased into the fit over this share of the body's width from its edge
+
+
+def _rows_of(T, photo, xy, lp, tl, lt, level=None):
+    """The neck's bottom (photo point, template y), the armpits' template y, the armpits' row on the photo by the
+    fit T (x, y), and T's template y as a function of the photo point. None when not found."""
+    from scipy.interpolate import LinearNDInterpolator
+    n, m = len(xy), len(tl)
+    tn = tl[_span(m, lt["neckR"], lt["neckL"])]
+    pn = xy[_span(n, lp["neckR"], lp["neckL"])]
+    if len(tn) < 3 or len(pn) < 3:
+        return None
+    ta = np.r_[0, np.cumsum(np.hypot(*np.diff(tn, axis=0).T))]
+    i = int(np.argmax(tn[:, 1]))
+    if not 0 < i < len(tn) - 1:
+        return None
+    p_nb = _along(pn, np.array([ta[i] / max(ta[-1], 1e-9)]))[0]
+    y_nb = float(tn[i, 1])
+    y_ap = float((tl[lt["armpitL"], 1] + tl[lt["armpitR"], 1]) / 2)
+    if y_ap <= y_nb:
+        return None
+    fy = LinearNDInterpolator(photo, T[:, 1])
+    xs = np.arange(np.floor(photo[:, 0].min()), np.ceil(photo[:, 0].max()) + 1, 4.0)
+    ys = np.arange(p_nb[1], photo[:, 1].max() + 1, 2.0)
+    X, Y = np.meshgrid(xs, ys)
+    V = fy(X, Y)
+    hit = np.isfinite(V) & (V >= (y_ap if level is None else level))
+    has = hit.any(0)
+    if has.sum() < 3:
+        return None
+    row_y, row_x = ys[np.argmax(hit, 0)][has], xs[has]
+    if not row_x.min() <= p_nb[0] <= row_x.max():
+        return None
+    return p_nb, y_nb, y_ap, row_x, row_y, fy
 
 
 def _across(tgt: np.ndarray, Q: np.ndarray) -> np.ndarray:
@@ -2019,6 +2111,11 @@ def harmonic_fit(polygon, box, mesh, piece: str, vis=None, snap: float = 0.08, l
     if _base(piece) in ("F", "B"):
         return body_harmonic_fit(polygon, box, mesh, piece, labels) if labels is not None else None
     if _base(piece) in OUTLINE_PIECES:
+        if labels is not None and _base(piece) in ARC_PIECES:
+            from fullprint.layers import NAMES
+            T = arc_fit(polygon, box, mesh, labels, NAMES.index(_base(piece)) + 1)
+            if T is not None:
+                return T
         if labels is not None and _base(piece) in RULED_PIECES and RULED:
             from fullprint.layers import NAMES
             T = ruled_fit(polygon, box, mesh, labels, NAMES.index(_base(piece)) + 1, NAMES.index("crown") + 1)
@@ -2739,6 +2836,174 @@ def _seam_run(xy: np.ndarray, labels: np.ndarray, seam: int) -> tuple[int, int] 
     return run
 
 
+ARC_PIECES = ("brim",)  # laid as a rigid bent plate (brim_project) posed onto the photo piece
+ARC_MIN_IOU = 0.93  # under this the posed plate is not that brim: the ruled fit instead
+# the plate's bounds: its bend (radius / template width) is the brim's own shape, about the same on every photo
+# (front views 0.42-0.64); the pose: yaw, pitch (the brim tipped down), roll, scale, x, y, perspective
+BRIM_RHO = (0.35, 0.75)
+BRIM_PITCH = (-1.2, 0.2)
+BRIM_PERSP = (-0.35, 0.35)
+_ARC_MEMO: dict = {}
+
+
+def brim_project(p, U, V, bw: float, bh: float):
+    """A cap brim as a RIGID plate (the person, 2026-12-09: "cơ bản là nó cứng"): the flat template (U across, V
+    from the crown seam out to the rim, box fractions) bent round an axis running front-back with radius rho x its
+    width (no stretch), then posed: yaw, pitch, roll, scale s, position (tx, ty) and a weak perspective k. Photo px.
+    Its front view is the person's own hand-tuned brim (cap10table): straight columns narrowing to the sides
+    (x = R sin(X / R)), rows one curve shifted down; a turned cap is the same plate turned, not a new warp."""
+    rho, yaw, pitch, roll, sc, tx, ty, k = p
+    X = (np.asarray(U, float) - 0.5) * bw
+    Z = np.asarray(V, float) * bh
+    R = rho * bw
+    P = np.stack([R * np.sin(X / R), R * (1 - np.cos(X / R)), Z], -1)
+    cy, sy, cp, sp, cr, sr = np.cos(yaw), np.sin(yaw), np.cos(pitch), np.sin(pitch), np.cos(roll), np.sin(roll)
+    rot = (np.array([[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]]) @ np.array([[1, 0, 0], [0, cp, -sp], [0, sp, cp]])
+           @ np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]]))
+    Q = P @ rot.T
+    f = 1 / (1 + k * Q[..., 2] / bw)
+    return np.stack([tx + sc * Q[..., 0] * f, ty + sc * Q[..., 1] * f], -1)
+
+
+def arc_params(polygon, box, labels: np.ndarray, own: int):
+    """The brim plate's pose fitted to the photo piece (labels == own): the template outline projected onto it,
+    1 - IoU minimised (differential evolution at 1/4 size, two seeds, then Nelder-Mead at 1/2), plus a smooth
+    pull of its edge onto the piece's (_arc_edge_fix). (warp, iou) or None."""
+    from scipy.optimize import differential_evolution, minimize
+    m = labels == own
+    if m.sum() < 500:
+        return None
+    key = (hash(m.tobytes()), json.dumps(np.asarray(polygon, float).round(2).tolist()), tuple(box))
+    if key in _ARC_MEMO:
+        return _ARC_MEMO[key]
+    bx, by, bw, bh = box
+    P = np.asarray(polygon, float)
+    U, V = (P[:, 0] - bx) / bw, (P[:, 1] - by) / bh
+    ys, xs = np.nonzero(m)
+    x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+    w, h = max(1, x1 - x0), max(1, y1 - y0)
+
+    def cost_at(sc):
+        M = cv2.resize(m.astype(np.uint8), None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA) > 0
+
+        def cost(p):
+            q = brim_project(p, U, V, bw, bh) * sc
+            if not np.isfinite(q).all() or np.abs(q).max() > 1e5:
+                return 1.0
+            r = np.zeros(M.shape, np.uint8)
+            cv2.fillPoly(r, [np.rint(q * 4).astype(np.int32)], 1, shift=2)
+            r = r > 0
+            return 1 - (r & M).sum() / max(1, (r | M).sum())
+        return cost
+    s0 = w / bw
+    bounds = [BRIM_RHO, (-1.45, 1.45), BRIM_PITCH, (-0.7, 0.7), (0.3 * s0, 3 * s0), (x0 - w, x1 + w),
+              (y0 - 2 * h, y1 + h), BRIM_PERSP]
+    best = None
+    for seed in (1, 2):
+        r = differential_evolution(cost_at(0.25), bounds, popsize=30, maxiter=300, tol=1e-7, seed=seed, polish=False)
+        if best is None or r.fun < best.fun:
+            best = r
+    r = minimize(cost_at(0.5), best.x, method="Nelder-Mead", options={"maxiter": 5000})
+    prm = np.asarray(r.x, float)
+    fwd0 = lambda uu, vv: brim_project(prm, uu, vv, bw, bh)  # noqa: E731
+    out = (_ArcWarp(fwd0, _arc_edge_fix(fwd0, U, V, m)), float(1 - r.fun))
+    out[0].p = prm
+    _ARC_MEMO[key] = out
+    return out
+
+
+ARC_FIX_MAX = 40.0  # px: the outline pulled onto the piece's edge by at most this (beyond: an occluder, left)
+ARC_FIX_SMOOTH = 0.3  # thin-plate smoothing of that pull, in box fractions^2 x n
+
+
+def _arc_edge_fix(fwd0, U, V, m):
+    """The template outline on the posed plate is a few px off the piece's edge: the pull of each outline point onto
+    the nearest edge px, as a smooth thin-plate field over the box fractions, so the edge lands on the seam and the
+    rows inside keep the plate's shape (the person bent the top rows the same way). None when no edge."""
+    from scipy.interpolate import RBFInterpolator
+    from scipy.spatial import cKDTree
+    n = len(U)
+    k = np.linspace(0, n, max(4 * n, 400), endpoint=False)
+    i = k.astype(int) % n
+    f = k - np.floor(k)
+    j = (i + 1) % n
+    uu, vv = U[i] * (1 - f) + U[j] * f, V[i] * (1 - f) + V[j] * f
+    q = fwd0(uu, vv)
+    edge = (m ^ cv2.erode(m.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool))
+    ey, ex = np.nonzero(edge)
+    if len(ex) < 20:
+        return None
+    d, idx = cKDTree(np.c_[ex, ey]).query(q)
+    r = np.c_[ex[idx], ey[idx]] - q
+    ok = d <= ARC_FIX_MAX
+    if ok.sum() < 20:
+        return None
+    st = np.c_[uu, vv][ok]
+    return RBFInterpolator(st, r[ok], kernel="thin_plate_spline", smoothing=ARC_FIX_SMOOTH * len(st) * 1e-4)
+
+
+class _ArcWarp:
+    """The posed plate plus its edge pull: fwd(U, V) -> photo px, inv(xy) -> box fractions (numerically: a dense
+    forward lattice read backwards, then a fixed point through the pull)."""
+    INV_N = 160
+
+    def __init__(self, fwd0, fix=None):
+        self.fwd0, self.fix, self._back = fwd0, fix, None
+
+    def fwd(self, U, V):
+        q = self.fwd0(U, V)
+        if self.fix is not None:
+            q = q + self.fix(np.c_[np.ravel(U), np.ravel(V)]).reshape(q.shape)
+        return q
+
+    def _inv0(self, xy):
+        if self._back is None:
+            from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+            g = np.linspace(-0.25, 1.25, self.INV_N)  # past the plate too (nodes off the piece); a turned view folds there (ARC_YAW_MAX)
+            uu, vv = (a.ravel() for a in np.meshgrid(g, g))
+            q = self.fwd0(uu, vv)
+            self._back = (LinearNDInterpolator(q, np.c_[uu, vv]), NearestNDInterpolator(q, np.c_[uu, vv]))
+        out = self._back[0](xy)
+        bad = ~np.isfinite(out).all(1)
+        if bad.any():
+            out[bad] = self._back[1](xy[bad])
+        return out
+
+    def inv(self, xy):
+        xy = np.asarray(xy, float)
+        uv = self._inv0(xy)
+        if self.fix is not None:
+            for _ in range(8):  # fixed point: xy = plate(uv) + pull(uv)
+                uv = self._inv0(xy - self.fix(uv))
+        return uv
+
+
+def arc_of(polygon, box, piece: str, labels):
+    """The posed brim plate for a piece that takes it (ARC_PIECES, fitted well), else None."""
+    if labels is None or _base(piece) not in ARC_PIECES:
+        return None
+    from fullprint.layers import NAMES
+    got = arc_params(polygon, box, labels, NAMES.index(_base(piece)) + 1)
+    return got[0] if _arc_ok(got) else None
+
+
+ARC_YAW_MAX = 0.35  # rad: a cap turned further keeps the ruled fit for now (cap09side, a profile: the plate posed
+# 90 degrees off, the print running along the brim; cap08 3/4: specks at the near tip), 2026-12-09
+
+
+def _arc_ok(got) -> bool:
+    return got is not None and got[1] >= ARC_MIN_IOU and abs(float(got[0].p[1])) <= ARC_YAW_MAX
+
+
+def arc_fit(polygon, box, mesh, labels: np.ndarray, own: int) -> np.ndarray | None:
+    """Each mesh vertex's template point by the posed plate (arc_params), None when it does not fit."""
+    got = arc_params(polygon, box, labels, own)
+    if not _arc_ok(got):
+        return None
+    bx, by, bw, bh = box
+    return got[0].inv(mesh.verts()) * (bw, bh) + (bx, by)
+
+
 def ruled_fit(polygon, box, mesh, labels: np.ndarray, own: int, seam: int) -> np.ndarray | None:
     """A cap's brim (a U strip: its inner edge sewn onto the crown, its outer edge the rim) as a ruled strip: each
     edge laid onto the template's by arc length (the photo's on the brim's cylinder, brim_xyz: the sides turn away),
@@ -3061,7 +3326,11 @@ def harmonic_map(polygon, box, mesh, piece: str, grid: int = 128, vis=None, labe
     qq = np.stack(np.meshgrid(g, g), -1).reshape(-1, 2) * (hi - lo) + lo
     k, bary = _locate(uv, tris, qq)
     lin = (bary[..., None] * T[tris[k]]).sum(1)
-    if _base(piece) in SMOOTH_MAP_PIECES:
+    arc = None if bend else arc_of(polygon, box, piece, labels)
+    if arc is not None:  # the formula itself at each lattice point's photo px: no kink at the mesh's triangles
+        bx, by, bw, bh = box
+        lin = arc.inv((bary[..., None] * mesh.verts()[tris[k]]).sum(1)) * (bw, bh) + (bx, by)
+    elif _base(piece) in SMOOTH_MAP_PIECES:
         lin = _smooth_between(T, uv, qq, lin, dart_of(polygon) if _base(piece) in DART_PIECES else None)
     return lin.reshape(grid, grid, 2)
 
@@ -3112,6 +3381,10 @@ def harmonic_grid(polygon, box, mesh, piece: str, cols: int, rows: int, vis=None
     if bend:
         T = _bend(T, mesh, bend, piece, polygon, box, vis, labels)
     bx, by, bw, bh = box
+    arc = None if bend else arc_of(polygon, box, piece, labels)
+    if arc is not None:  # the nodes straight from the formula (harmonic_map uses its inverse)
+        g = grid_st(cols, rows)
+        return arc.fwd(g[:, 0], g[:, 1])
     st = lattice_open(grid_st(cols, rows), dart_box(polygon, box) if _base(piece) in DART_PIECES else None)
     st = st * (bw, bh) + (bx, by)
     tris, photo = mesh.tris(), mesh.verts()

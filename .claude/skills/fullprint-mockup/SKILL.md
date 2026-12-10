@@ -17,9 +17,17 @@ pieces carry a checked print grid, plus a short report per step.
 
 ## Step 1 - white garment (`step_white`)
 
-1. `step_white` template_id -> job id; `jobs_wait` (60-120 s; repeat until done).
+1. `step_white` template_id -> job id; `jobs_wait` timeout_s 55 (the tool's cap; repeat on the SAME job until done).
+   Keep the job id before waiting. A client timeout means poll that id again, never start a second drawing job.
 2. `step_check` step=white. Read the numbers AND look at the picture (original | white | left marks in red).
-   - `aligned` false -> run step 1 again (the AI moved the garment; everything after would be off).
+   - `aligned` false -> run step 1 again (the AI moved the garment; everything after would be off), with
+     `fresh: true`. Each run already makes up to 3 pictures. If the rerun gives the same `align` numbers (cc within
+     ~0.03, same failing fallbacks) the AI is not the cause: the checks can not measure this photo (a print over
+     a white garment on a white wall: every check lost its edges). Stop there - do not run a third time - and
+     report not ok with the numbers plus one agent_feedback kind=check (round 33: 3 runs, 9 pictures, all cc
+     0.44-0.46, 10 minutes for nothing). Before reporting, zoom on the head / hands / garment edges with
+     `aop_view` base=original and base=white (same box): it works before step 2 now, and says whether the
+     picture really moved.
    - `colour_left` > 0.02 or red patches that are print/dye -> run again (at most 3 times), then report.
    - Red thin lines along folds, armpits, the hem crease are shadows, not print: fine.
    - The face/hands may be repainted by the AI; only the garment matters.
@@ -34,9 +42,12 @@ belongs to the pieces. (`aop_view` base `photo` / `white` = the white photo; do 
 
 ## Step 2 - panel split (`step_split`)
 
-1. `step_split` template_id -> job; `jobs_wait` (60-120 s). It keeps step 1's white photo and paints on it.
+1. `step_split` template_id -> job; `jobs_wait` timeout_s 55 (repeat on the same job). It keeps step 1's white photo and paints on it.
    "Redo from scratch" = `fresh: true` (a new picture, not the cached one).
 2. `step_check` step=split: panels found (F, B, L, R, collar, cuff, hem, hood, pocket) with px counts, and the
+   `scores` step=split now has a score PER PIECE (`pieces`: each piece's flagged px against 1% of its area or 5% of
+   its border): the step passes only when the whole map AND every piece pass. A small piece (collar, cuff, hem) wrong
+   all round no longer hides in the whole garment's budget; fix the piece the first issue line names.
    pixel harness's boxes worst first.
    - A panel missing or tiny (an arm not found, a collar merged into the body) -> look with `aop_view`
      (base white, fill 0.4) and fix with `labels_edit` / `labels_refine`, then `labels_apply`.
@@ -80,11 +91,27 @@ belongs to the pieces. (`aop_view` base `photo` / `white` = the white photo; do 
      (bright saturated wall / skin px labelled garment), `island` (a piece part cut off), `wavy` (a seam that
      bends with no reason), `uneven` (collar / cuff / hem band not the same width all along), `ragged`, `nick` (1-2 px notch / spike, or a <= 3 px slit of background between two pieces; `fill_nicks` closes them). A band's rim running on past its tip (collar turning behind the neck) joins the band (`band_tip_rims`); after it re-run `grid_auto` for that band.
      If one stays, fix the harness / the map; never call it done on the score alone.
+   - `seam_inside` (fails the piece at any count): a traced stitch runs inside F / B, in from the outline - a seam
+     the map has no border for: the sleeve cap painted as the body above the shoulder fold, the sleeve's underside
+     painted F below the armpit, the back's strip on a turned body left in F. The traced line IS the border: move
+     the piece border onto it (`seam_graph` / `seam_graph_edit`, or `labels_drag`) so the region past it becomes
+     the sleeve / back, then `labels_apply` (round 34: the cap left in F put F's fit 41 px off on that side).
+   - `seam_far` (fails the piece at any count): a piece / piece border runs 15-40 px beside its traced stitch over
+     60+ px (off_seam only looks within 15 px). Move the border onto the stitch: `labels_refine` method=seam with
+     `band` ~40 on that stretch (round 35: the F/L armhole 20-30 px off, band 36 fixed it in one call), then
+     `labels_apply` and check it stayed.
    - `labels_apply` (rebuilds and publishes), then `scores` (split AND fit: a border edit can move a fit side) and
      `print_review` on the whole garment: no white smear outside the pieces, no skin printed.
 3. Done when every garment panel is there and the boxes left are look-alikes. Report what you fixed.
-   Do not report before EVERY score (white, split, reference, fit) passes (>= 90 / ok): keep fixing and re-scoring.
-   A box a check flags that you judge a false alarm: fix the check (with a test), do not leave it.
+   End this step with `scores step=split`: aggregate 95 is insufficient when a piece is not ok. The server stops
+   the pipeline on that verdict; report not ok and the failing pieces instead of expecting grid runs to continue.
+   Do not report before EVERY score (white, split, reference, fit) passes (>= 95 / ok): keep fixing and re-scoring.
+   A box a check flags that you judge a false alarm: fix the check (with a test), do not leave it. Without code
+   access (the app's agent run) you may call it a false alarm only after `aop_view` of the box at scale >= 12 on
+   base white, naming the photo px of the real edge / stitch groove and of the border (round 21: `off_seam` 252 px
+   called "on the rib's edge"; at scale 16 the groove was at y 1281, the border at 1293, inside the rib). A border
+   off the groove is a map fault: fix it (`labels_refine` method seam, `use_lines: false`, band 8, on the box) and,
+   if `labels_apply` moves it back, report that as a harness fault with both y values - never "looks right".
 
 ## Step 3 - print-template grid, ONE PIECE PER RUN
 
@@ -116,3 +143,25 @@ page `http://localhost:8090/app#/t/<id>/fit`.
 - After a new split, the saved bend labels (`grid_labels mode=bend`, print_bend.json) belong to the old map: drop
   them and read the labels again on the reference.
 - Soft, blurred garment edges leave 1-2 px of fringe either way (a hard map; alpha edges are not built yet).
+
+## A cap (printKind `cap`)
+- Pieces: `crown` (the front printed panel above the brim, between its side seams), `brim` (the visor's top),
+  `brimunder` (its underside, only where it shows). The mesh side / back panels, the button, the strap, hair, skin and
+  the background are none (black on the map). Steps 1 and 2 use the cap's own prompts (no shirt rules appended).
+- Step 1: the printed panels turn plain white; the mesh panels keep their colour. Step 2: the crown / brim border
+  lies on the brim seam, the crown's sides on the seams to the mesh panels.
+- Step 3: no reference picture (it is a shirt's); each piece is fitted by its whole outline (`grid_auto`, like a
+  pocket). The checks written for shirts (neck, armhole, bands) do not apply: say which ones a cap failed on and why
+  in agent_feedback.
+- The crown template has a V dart cut down from its top centre: sewn shut on the cap it is the centre seam from the
+  button down. The fit closes it (`printfile.dart_of` / `dart_close`) and the checks do not measure its two sides, so
+  never snap or move the grid to lay the V on the dome's edge. `brimunder` is dark in its own shadow: not a wall
+  (no `wall_in`, not peeled); in a straight front view it barely shows - keep only the band you can see.
+- The crown / brim may print through a solid instead of the mesh fit (`cap_pose`, optional per mockup): the crown a
+  superellipsoid (a, c, square), the brim a bent sheet (tilt, bend, drop), turned by yaw / pitch / roll, in
+  perspective (persp), placed by scale / tx / ty. `cap_pose action=fit` (~30-60 s) fits it to the crown / brim masks;
+  then change NUMBERS, never points: the dome too flat / round -> c, square; the brim too curved -> bend; turned
+  wrong -> yaw / pitch / roll (`action=set add={"yaw": 3}`), `action=undo` steps back. The edge stays on the photo
+  piece's edge (the model's outline pins it), except where fingers cover the brim. A saved crown / brim grid wins
+  over the pose: `cap_pose` drops it. Known: the fit step still fails at the crown's top (seen edge-on by the
+  button: squeezed, counted as smear) and its bottom row - look at the render, report the scores as they are.

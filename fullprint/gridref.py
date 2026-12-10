@@ -25,24 +25,55 @@ PART_NAMES = {"front": "front body F", "back": "back body B", "lsleeve": "left s
 
 REF_PROMPT = (
     "Image 1 is a photo of a person wearing a plain white {garment}. Image 2 is that garment's cut-and-sew print "
-    "layout: the whole pattern pieces of the parts this photo shows ({pieces}; collar strip C, ribs / cuffs BO), "
+    "layout: the whole pattern pieces of the parts this photo shows ({pieces}{bands}), "
     "printed with numbered squares. Edit image 1 only: keep the same size, person, "
     "pose, framing and background, and keep the garment exactly the same shape and outline. Make it look like the "
     "garment was sewn from exactly these printed pieces, each piece filling its own part of the garment edge to edge "
-    "as cut: the front of the body shows the front piece F, its squares cut by the neckline, the shoulders and the "
+    "as cut: {body_seen}, its squares cut by the neckline, the shoulders and the "
     "hem seam exactly where image 2 cuts them (rows cut in half stay cut in half), the same number of squares across "
     "and down as in image 2; each sleeve piece is sewn into a tube round the arm, from the shoulder seam to the cuff, its "
-    "two side edges joined in the underarm seam that runs down the inner side of the arm, next to the body: seen "
-    "from the front only one half of the sleeve piece shows, between its red centre line and that underarm seam, "
-    "the other half wraps round the back of the arm out of sight; the ribs show the BO squares, the collar shows the C squares. Each body and sleeve piece has one straight red "
-    "line down its middle: on the body it is the centre front, from the middle of the neckline straight down to the "
+    "two side edges joined in the underarm seam that runs down the inner side of the arm, next to the body: "
+    "{sleeve_seen}{band_text}. Each body and sleeve piece has one straight red "
+    "line down its middle: on the body it is the {centre}, from the middle of the neckline straight down to the "
     "middle of the hem; on each sleeve it is the sleeve's outer line, down the outside of the arm: shoulder top, "
-    "outside of the elbow, outer side of the wrist, to the outer edge of the cuff (on an arm hanging at the side seen "
-    "from the front: the arm's outline away from the body), not down the middle of the arm's front. Keep these red lines unbroken and exactly there (they follow the "
+    "outside of the elbow, outer side of the wrist, to the outer edge of the cuff ({outer_hint}). Keep these red lines unbroken and exactly there (they follow the "
     "fabric's folds like the squares) and use them to place the pieces. Keep every number exactly as in image 2, no new or repeated numbers, the "
     "same square sizes relative to each piece. The squares bend with the folds, wrinkles and perspective of the "
     "fabric, with the photo's own light and shadows.")
 GARMENT = {"tee": "t-shirt", "sweat": "sweatshirt", "hoodie": "hoodie"}
+# what the body / sleeves show by the photo's view (the back of the garment has its own piece B and the sleeves'
+# other half; a side or 3/4 view: the agent's notes say which arm turns how, sleeve_view sets the half)
+VIEW_TEXT = {
+    "front": dict(
+        body_seen="the front of the body shows the front piece F",
+        centre="centre front",
+        sleeve_seen="seen from the front only one half of the sleeve piece shows, between its red centre line and that "
+                    "underarm seam, the other half wraps round the back of the arm out of sight",
+        outer_hint="on an arm hanging at the side seen from the front: the arm's outline away from the body; not down "
+                   "the middle of the arm's front"),
+    "back": dict(
+        body_seen="the back of the body shows the back piece B (the back neckline is shallow and high, a short "
+                  "curve under the collar)",
+        centre="centre back",
+        sleeve_seen="seen from the back only the other half of the sleeve piece shows, between its red centre line "
+                    "and the underarm seam, the half that faces the front is out of sight",
+        outer_hint="on an arm hanging at the side seen from the back: the arm's outline away from the body; not down "
+                   "the middle of the arm's back"),
+    "side": dict(
+        body_seen="the body shows the piece(s) of its side that faces the camera (F in front, B behind), the side "
+                  "seam between them",
+        centre="centre front (or centre back)",
+        sleeve_seen="the sleeve turned towards the camera shows the middle of the sleeve piece round its red line, "
+                    "both sides of it, up to the underarm seam on each side as far as the arm shows",
+        outer_hint="the arm's outer side faces the camera: the red line runs down the middle of that arm as seen"),
+}
+
+
+def photo_view(pieces=None) -> str:
+    """front | back from the photo's pieces: the back body B without the front F is a back view (a side view is
+    told in the notes; its sleeves by sleeve_view)."""
+    bases = {printfile._base(p) for p in pieces or ()}
+    return "back" if "B" in bases and "F" not in bases else "front"
 
 REF_BASE = "grid_ref_base.png"  # refine mode: the machine's print the image model was given to make real
 REFINE_PROMPT = (
@@ -164,22 +195,268 @@ NOTES_HEAD = "\n\nAbout this photo (follow this exactly, it overrides the genera
 LESSONS_HEAD = "\n\nMistakes earlier pictures made, do not repeat them:\n"
 
 
-def prompt(spec: dict, pieces: list[str] | None = None, notes: str = "", lessons=()) -> str:
+FACTS_HEAD = ("\n\nLayout facts measured on image 2 (keep them exactly; if the photo's neck-to-armpit distance is "
+              "longer than these rows, make those rows taller - never move the neckline or the armpit to keep the "
+              "squares even):\n")
+
+
+def _label(prefix: str, cols: int, i: int, j: int) -> str:
+    return f"{prefix}{j * cols + i + 1}"
+
+
+def layout_facts(spec: dict, part: str, hem_in_frame: bool = True) -> list[str]:
+    """Where the body piece's outline cuts its numbered squares, measured on the template (the facts the image model
+    gets wrong when left to guess): which square the neckline's lowest point cuts and how deep, what is left of the
+    shoulder-row squares beside the neck, and on which row line each armhole seam ends. `hem_in_frame` False (the
+    photo's frame cuts the body above its hem): the last row is not stretched down to a hem the photo does not show."""
+    P = (spec.get("pieces") or {}).get(part) or {}
+    poly, box = P.get("polygon"), P.get("box")
+    prefix = printfile.NUMBER_PREFIX.get(part)
+    if not poly or not box or not prefix:
+        return []
+    cell, k = printfile.NUMBER_CELL, 10  # raster at 1/10 canvas px
+    bx, by, bw, bh = box
+    cols, rows = math.ceil(bw / cell), math.ceil(bh / cell)
+    W, H = math.ceil(bw / k), math.ceil(bh / k)
+    im = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(im).polygon([((x - bx) / k, (y - by) / k) for x, y in poly], fill=1)
+    m = np.asarray(im, bool)
+    filled = m.any(0)
+    if not filled.any():
+        return []
+    top = np.where(filled, m.argmax(0), H)
+    xs = np.nonzero(filled)[0]
+    x0, x1 = xs.min(), xs.max()
+    mid = slice(int(x0 + 0.3 * (x1 - x0)), int(x0 + 0.7 * (x1 - x0)) + 1)
+    xn = mid.start + int(np.argmax(top[mid]))
+    yn = top[xn] * k  # the neckline's lowest point, box px
+    out = []
+    jn, i_n = int(yn // cell), int(xn * k // cell)
+    cut = (yn - jn * cell) / cell
+    if jn < rows and cut > 0.05:
+        out.append(f"The neckline's lowest point cuts the top {round(cut * 100 / 5) * 5}% off "
+                   f"{_label(prefix, cols, i_n, jn)}; nothing of the squares above it shows at the centre.")
+    # what the outline leaves of each square in the rows down to the neck's lowest one
+    c = cell // k
+    for j in range(0, jn + 1):
+        f = np.array([m[j * c:(j + 1) * c, i * c:(i + 1) * c].sum() / max(1, min(c, W - i * c) * min(c, H - j * c))
+                      for i in range(cols)])
+        present = np.nonzero(f >= 0.03)[0]
+        if not len(present) or f.max() < 0.3:
+            continue
+        lo, hi = present.min(), present.max()
+        bits = []
+        for i in range(lo, hi + 1):
+            if j == jn and i == i_n:
+                continue
+            lab = _label(prefix, cols, i, j)
+            if f[i] < 0.03:
+                bits.append(f"{lab} not at all")
+            elif f[i] < 0.3:
+                bits.append(f"{lab} only a small corner")
+            elif f[i] < 0.9:
+                bits.append(f"{lab} about {round(f[i] * 10) * 10}%")
+        if bits:
+            out.append(f"In the row {_label(prefix, cols, lo, j)}..{_label(prefix, cols, hi, j)} the outline leaves "
+                       + ", ".join(bits) + "; the others whole.")
+    # armhole: each side's outline comes in to the side seam; it ends where the outline's x stops moving in
+    for side, name in ((0, "image 2's left"), (1, "image 2's right")):
+        edge = np.where(m.any(1), m.argmax(1), W) if side == 0 else np.where(m.any(1), W - 1 - m[:, ::-1].argmax(1), -1)
+        rows_ok = np.nonzero(m.any(1))[0]
+        if len(rows_ok) < 10:
+            continue
+        low = edge[rows_ok[len(rows_ok) // 2]:rows_ok[int(len(rows_ok) * 0.85)]]
+        seam = np.median(low[(low >= 0) & (low < W)])
+        upper = rows_ok[: max(1, int(len(rows_ok) * 0.6))]  # the hem's corners are not an armhole
+        far = np.abs(edge[upper] - seam) > 2  # still on the armhole curve (or the shoulder)
+        if not far.any():
+            continue
+        ya = upper[np.nonzero(far)[0].max()] * k + k  # armpit, box px
+        ja = ya / cell
+        r = int(round(ja))
+        whole = [i for i in range(cols) if m[min(H - 1, r * c + c // 2), i * c:(i + 1) * c].all()]
+        if not whole or abs(ja - r) > 0.35:
+            r0 = min(rows - 1, int(ja))
+            inside = [i for i in range(cols) if m[min(H - 1, r0 * c + c // 2), i * c:(i + 1) * c].any()]
+            span = f"{_label(prefix, cols, inside[0], r0)}..{_label(prefix, cols, inside[-1], r0)}" if inside \
+                else f"{r0 + 1}"
+            out.append(f"The armhole seam on {name} ends (the armpit) {round((ja - int(ja)) * 100 / 5) * 5}% down "
+                       f"the row {span}.")
+            continue
+        a, b = _label(prefix, cols, whole[0], r), _label(prefix, cols, whole[-1], r)
+        out.append(f"The armhole seam on {name} ends (the armpit) on the line just above row {a}..{b}.")
+    rows_between = None
+    try:
+        rows_between = (ya - yn) / cell
+    except NameError:
+        pass
+    if rows_between:
+        out.append(f"From the neckline's lowest point down to the armpits is {rows_between:.2f} rows of squares.")
+    # the hem: the body's last row (the rib below is another piece; the image model has drawn an extra row there)
+    yb = _body_bottom(P, m, k, by)
+    jb = int(min(yb, rows * cell - 1) // cell)
+    fb = (yb - jb * cell) / cell
+    # the row's own band down to the hem (its middle line can lie below a hem that is not quite straight: the tee's
+    # lowest point alone, "F125..F125", gen0015)
+    y0b = min(H - 1, max(0, int(jb * cell / k)))
+    y1b = min(H, max(y0b + 1, int(yb / k)))
+    inside = [i for i in range(cols) if m[y0b:y1b, i * c:(i + 1) * c].any()]
+    if inside and jb > 0:
+        span = f"{_label(prefix, cols, inside[0], jb)}..{_label(prefix, cols, inside[-1], jb)}"
+        what = "whole" if fb > 0.9 else f"only its top {round(fb * 100 / 5) * 5}%"
+        if hem_in_frame:
+            out.append(f"The body's last row is {span}: the hem seam leaves {what}; no row of the body is below it "
+                       "(the hem rib's BO squares follow), so the rows above must stretch to reach the hem.")
+        else:  # gen0020: "stretch to reach the hem" pulled the hem row into a photo whose frame cuts the body above it
+            out.append(f"The body's last row is {span}, but on this photo the picture's bottom edge cuts the body "
+                       "above its hem: keep every row as tall as the rows above it and let the rows run out of the "
+                       "picture; do not squeeze rows in, and do not draw the hem or its last row inside the picture.")
+    return out
+
+
+def hem_in_frame(lab: np.ndarray) -> bool:
+    """Whether the photo shows the body's hem seam: False when a body piece (F / B) itself reaches the picture's
+    bottom edge (the frame cuts the garment above the hem). A hem band cut by the bottom edge still shows the seam
+    between it and the body (gen0021, gen0029, gen0035: the band's free edge out of frame, the body's last row in it;
+    "run out of the picture" was a false fact there). `lab` the panel map (labels.png)."""
+    from fullprint.layers import NAMES
+    vals = [i + 1 for i, n in enumerate(NAMES) if n in ("F", "B")]
+    bottom = lab[-3:]
+    return not bool(np.isin(bottom, vals).sum() >= 0.02 * lab.shape[1])
+
+
+def _body_bottom(P: dict, m: np.ndarray, k: int, by: float) -> float:
+    """Box px (from the piece box's top) where the body / sleeve fabric ends: the top of its rib band when the
+    template has one (the piece's polygon runs on over the band), else the polygon's bottom."""
+    band = P.get("band")
+    if band:
+        return float(band[1] - by)
+    ys = np.nonzero(m.any(1))[0]
+    return float((ys.max() + 1) * k) if len(ys) else 0.0
+
+
+def sleeve_facts(spec: dict, part: str, visible: tuple[float, float] | None = None) -> list[str]:
+    """How tall the sleeve is in rows of squares, shoulder top to hem, and which rows (the image model has drawn a
+    2-row sleeve 3 rows tall); with `visible` (lo, hi across the flat piece, printfile.visible_span) which of its
+    columns the photo shows."""
+    P = (spec.get("pieces") or {}).get(part) or {}
+    poly, box = P.get("polygon"), P.get("box")
+    prefix = printfile.NUMBER_PREFIX.get(part)
+    if not poly or not box or not prefix:
+        return []
+    cell, k = printfile.NUMBER_CELL, 10
+    bx, by, bw, bh = box
+    cols, rows = math.ceil(bw / cell), math.ceil(bh / cell)
+    W, H = math.ceil(bw / k), math.ceil(bh / k)
+    im = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(im).polygon([((x - bx) / k, (y - by) / k) for x, y in poly], fill=1)
+    m = np.asarray(im, bool).copy()
+    if P.get("band"):  # the polygon runs on over the cuff band (another piece): the sleeve ends at the band's top
+        m[max(0, int(round((P["band"][1] - by) / k))):] = False
+    ys, xs = np.nonzero(m)
+    if not len(ys):
+        return []
+    c = cell // k
+    # the height at the sleeve's middle (its centre line), where the red line runs from shoulder top to hem
+    xc = int(np.median(xs))
+    col = np.nonzero(m[:, xc])[0]
+    top, bot = col.min() * k, (col.max() + 1) * k
+    tall = (bot - top) / cell
+    parts = []
+    for j in range(int(top // cell), int(math.ceil(bot / cell))):
+        a, b = max(top, j * cell), min(bot, (j + 1) * cell)
+        f = (b - a) / cell
+        inside = [i for i in range(cols) if m[min(H - 1, int((a + b) / 2 / k)), i * c:(i + 1) * c].any()]
+        if not inside or f < 0.05:
+            continue
+        span = f"{_label(prefix, cols, inside[0], j)}..{_label(prefix, cols, inside[-1], j)}"
+        parts.append(f"{span} whole" if f > 0.9 else f"a {round(f * 100 / 5) * 5}% strip of {span}")
+    name = PART_NAMES.get(part, part)
+    # its width across, at mid height: a front or back view shows half of it (red line to underarm seam)
+    ym = int((top + bot) / 2 / k)
+    row = np.nonzero(m[min(H - 1, ym)])[0]
+    wide = (row.max() + 1 - row.min()) * k / cell if len(row) else 0
+    out = [f"The {name} is {tall:.1f} rows of squares tall from the shoulder top to the hem (along its red "
+           f"line): " + ", then ".join(parts) + ". Draw no more rows on it than that, whatever the sleeve's size "
+           "on the photo: make the squares taller instead."]
+    if wide >= 1:
+        out.append(f"The {name} is {wide:.1f} squares wide around the arm at mid height; a front or back view "
+                   f"shows only half of that, about {wide / 2:.1f} squares across the visible arm, each as big as "
+                   "the body's squares.")
+    if visible is not None and len(row):
+        # which columns that half is (rounds 18, 20, 21: the image model drew the hidden half of a sleeve, columns
+        # reversed, "RS30/31 where RS32..RS34 show"): name them, row by row
+        lo, hi = visible
+        x0, x1 = row.min(), row.max() + 1
+        shown = [i for i in range(cols) if lo - 0.05 <= ((i + 0.5) * c - x0) / max(1, x1 - x0) <= hi + 0.05]
+        line_first = abs(lo - 0.5) <= abs(hi - 0.5)  # the red line (the piece's middle) at the span's lo end
+        rows_seen, outer = [], []
+        for j in range(int(top // cell), int(math.ceil(bot / cell))):
+            yj = min(H - 1, int((max(top, j * cell) + min(bot, (j + 1) * cell)) / 2 / k))
+            have = [i for i in shown if m[yj, i * c:(i + 1) * c].any()]
+            if have:
+                rows_seen.append(f"{_label(prefix, cols, have[0], j)}..{_label(prefix, cols, have[-1], j)}")
+                outer.append(_label(prefix, cols, have[0] if line_first else have[-1], j))
+        if rows_seen:
+            out.append(f"On this photo the {name} shows only these columns: " + ", ".join(rows_seen) + f". "
+                       f"{', '.join(outer)} lie on its red line, the arm's outer edge; the other end of each row "
+                       "is at the underarm seam by the body. The other columns are on the hidden side of the arm: "
+                       "never draw them.")
+    return out
+
+
+def facts(spec: dict, pieces: list[str] | None = None, view: str | None = None,
+          hem_in_frame: bool = True, spans: dict | None = None) -> list[str]:
+    """layout_facts of the body piece the photo shows (front, or back on a back view) and sleeve_facts of the
+    sleeves it shows (`spans` {L / R: (lo, hi)}: each sleeve's visible part, printfile.visible_span; default the
+    view's)."""
+    v = view or photo_view(pieces)
+    has = {printfile._base(p) for p in pieces} if pieces else {"F", "B", "L", "R"}
+    part = "back" if (v == "back" or ("B" in has and "F" not in has)) else "front"
+    out = layout_facts(spec, part, hem_in_frame)
+    for p, sl in (("R", "rsleeve"), ("L", "lsleeve")):
+        if p in has:
+            vis = (spans or {}).get(p) or printfile.sleeve_span(
+                p, printfile.SLEEVE_TURNS.get(v or "front", 0.0))
+            out += sleeve_facts(spec, sl, vis)
+    return out
+
+
+def prompt(spec: dict, pieces: list[str] | None = None, notes: str = "", lessons=(), view: str | None = None,
+           hem_in_frame: bool = True, spans: dict | None = None) -> str:
     """The image model's prompt: the general rules, the `lessons` earlier pictures taught (every template), plus
     `notes` - what an agent read on this photo (step A of the skill fullprint-grid-reference: each arm's pose, where
     its outer line runs, what is hidden, what went wrong)."""
-    out = base_prompt(spec, pieces)
+    out = base_prompt(spec, pieces, view)
+    fs = facts(spec, pieces, view, hem_in_frame, spans)
+    if fs:
+        out += FACTS_HEAD + "\n".join(f"- {x}" for x in fs)
     if lessons:
         out += LESSONS_HEAD + "\n".join(f"- {x}" for x in lessons)
     return out + (NOTES_HEAD + notes.strip() if notes and notes.strip() else "")
 
 
-def base_prompt(spec: dict, pieces: list[str] | None = None) -> str:
+def base_prompt(spec: dict, pieces: list[str] | None = None, view: str | None = None) -> str:
     seen = {SEEN_PARTS[printfile._base(p)] for p in pieces if printfile._base(p) in SEEN_PARTS} if pieces else None
     parts = [n for n in ("rsleeve", "front", "back", "lsleeve", "hood", "pocket") if n in spec["pieces"]
              and (seen is None or n in seen)]
+    # only the bands the photo has: a hoodie has no collar strip - told there was one, the image model drew a C
+    # square at the hood's V (69f8)
+    bases = {printfile._base(p) for p in pieces} if pieces else {"collar", "cuff", "hem"}
+    names, texts = [], []
+    if "collar" in bases:
+        names.append("collar strip C")
+        texts.append("the collar shows the C squares")
+    if bases & {"cuff", "hem"}:
+        names.append("ribs / cuffs BO")
+        texts.insert(0, "the ribs show the BO squares")
+    if "collar" not in bases and "hood" in bases:
+        texts.append("there is no collar strip: the hood meets the body at the neckline")
     return REF_PROMPT.format(garment=GARMENT.get(spec.get("kind"), "garment"),
-                             pieces=", ".join(PART_NAMES[n] for n in parts))
+                             pieces=", ".join(PART_NAMES[n] for n in parts),
+                             bands=("; " + ", ".join(names)) if names else "",
+                             band_text=("; " + ", ".join(texts)) if texts else "",
+                             **VIEW_TEXT.get(view or photo_view(pieces), VIEW_TEXT["front"]))
 
 
 def label_box(spec: dict, prefix: str, piece: str):
@@ -389,3 +666,60 @@ def view(ref: np.ndarray, mock: np.ndarray, box, marks: list[tuple[str, float, f
     both.paste(panels[0], (0, 0))
     both.paste(panels[1], (panels[0].width + 8, 0))
     return both
+
+
+ARM_OVER_SIDE = 0.7  # a sleeve touching the body below this share of collar -> body bottom hangs over its side
+
+
+def photo_anchors(lab) -> dict:
+    """The layout facts' anchors measured on the photo's panel map (labels.png, 0 none, 1+ NAMES): the collar's
+    lowest point, each sleeve's shoulder top and armpit (the highest / lowest px of its border with the body),
+    the body's lowest px. The notes used to give them by eye and were 25-35 px off (dfe2's armpits)."""
+    import numpy as np
+    from fullprint.layers import NAMES
+    lab = np.asarray(lab)
+    code = {k: NAMES.index(k) + 1 for k in NAMES}
+    body = np.isin(lab, [code["F"], code["B"]])
+    near = body.copy()
+    for ax in (0, 1):
+        for sh in (1, -1):
+            near |= np.roll(body, sh, ax)
+    out = {}
+    for k in ("collar", "hood"):
+        ys, xs = np.nonzero(lab == code[k])
+        if len(ys):
+            i = int(ys.argmax())
+            out["collar_low" if k == "collar" else "hood_low"] = [int(xs[i]), int(ys[i])]
+    for k in ("L", "R"):
+        b = (lab == code[k]) & near
+        ys, xs = np.nonzero(b)
+        if len(ys) >= 5:
+            out["shoulder" + k] = [int(xs[ys.argmin()]), int(ys.min())]
+            out["armpit" + k] = [int(xs[ys.argmax()]), int(ys.max())]
+    ys, xs = np.nonzero(body)
+    if len(ys):
+        out["body_bottom_y"] = int(ys.max())
+    # An arm hanging along the body touches it down to the hem: its lowest point against the body is not the
+    # armpit, which is hidden under the arm (gen0011: "armpits" at the hem made the notes useless).
+    top = out.get("collar_low", out.get("hood_low"))
+    for k in ("L", "R"):
+        if "armpit" + k in out and top and "body_bottom_y" in out:
+            span = out["body_bottom_y"] - top[1]
+            if span > 0 and (out["armpit" + k][1] - top[1]) > ARM_OVER_SIDE * span:
+                out["arm_over_side" + k] = out.pop("armpit" + k)
+    words = []
+    if "collar_low" in out:
+        words.append("the collar's lowest point is at about x %d, y %d" % tuple(out["collar_low"]))
+    side = {"R": "the person's right sleeve", "L": "the person's left sleeve"}
+    for k in ("R", "L"):
+        if "armpit" + k in out:
+            words.append("%s's shoulder top is at about x %d, y %d and its lowest point against the body (the "
+                         "armpit, or lower where the sleeve hangs over the body's side) at about x %d, y %d"
+                         % ((side[k],) + tuple(out["shoulder" + k]) + tuple(out["armpit" + k])))
+        elif "arm_over_side" + k in out:
+            words.append("%s's shoulder top is at about x %d, y %d; that arm hangs over the body's side down to "
+                         "about y %d, so its armpit is hidden under the arm: place it by the layout facts' row "
+                         "count, not at the arm's lowest point"
+                         % ((side[k],) + tuple(out["shoulder" + k]) + (out["arm_over_side" + k][1],)))
+    out["sentence"] = ("Anchors on this photo, measured: " + "; ".join(words) + ".") if words else ""
+    return out

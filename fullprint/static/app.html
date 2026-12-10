@@ -238,6 +238,11 @@
   .w4msg:empty { display: none; }
   .w4status { grid-area: status; display: flex; align-items: center; gap: 12px; padding: 0 10px; background: var(--bar); border-top: 1px solid var(--line); color: var(--dim); font-size: var(--fs-xs); }
   /* the setup page */
+  #rulesPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 1200px; }
+  #rulesPage header { display: flex; gap: 12px; align-items: center; } #rulesPage h2 { margin: 0; font-size: 18px; }
+  .rl table { width: 100%; border-collapse: collapse; } .rl td, .rl th { border-bottom: 1px solid #333; padding: 6px; vertical-align: top; text-align: left; }
+  .rl textarea { width: 100%; font-size: 12px; box-sizing: border-box; } .rl tr.off textarea { opacity: .5; }
+  .rl .meta { font-size: 11px; opacity: .7; white-space: nowrap; }
   #setupPage { padding: 16px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 1100px; }
   #setupPage header { display: flex; gap: 12px; align-items: center; } #setupPage h2 { margin: 0; font-size: 18px; }
   .su { display: flex; flex-direction: column; gap: 14px; } .su h3 { margin: 0; font-size: var(--fs-lg); }
@@ -270,6 +275,7 @@
 <div id="listPage">
   <header><h1>Mockup in toàn thân</h1><span class="small">mỗi ảnh áo là một mẫu: AI tách áo thành từng lớp để thiết kế lên</span>
     <a href="#/designs" style="margin-left:16px">🎨 Quản lý design</a>
+    <a href="#/rules" style="margin-left:12px">📋 Quy tắc prompt</a>
     <a href="#/setup" style="margin-left:12px">⚙ Cài đặt</a>
     <span style="margin-left:auto" id="cfgbox">
       Mã đăng nhập <input id="token" size="12" placeholder="(chạy riêng: bỏ trống)">
@@ -282,6 +288,7 @@
 </div>
 <div id="designsPage" hidden></div>
 <div id="setupPage" hidden></div>
+<div id="rulesPage" hidden></div>
 <div id="detailPage" hidden>
   <section id="pg"></section>
   <aside id="chat">
@@ -365,7 +372,7 @@ let runs = [];
 const thumbs = {};
 async function loadRuns() { runs = await api('GET', '/templates'); }
 async function showList() {
-  $('listPage').hidden = false; $('detailPage').hidden = true; $('designsPage').hidden = true; $('setupPage').hidden = true; cur = null;
+  $('listPage').hidden = false; $('detailPage').hidden = true; $('designsPage').hidden = true; $('setupPage').hidden = true; $('rulesPage').hidden = true; cur = null;
   await loadRuns();
   const g = $('grid'); g.querySelectorAll('.card').forEach(c => c.remove());
   for (const r of runs) {
@@ -417,7 +424,7 @@ function stepState(s, r) {
 }
 const stateOf = r => { const a = r.auto || {}; return (a.status || '') + (a.steps || []).length + (r.published || ''); };
 async function openDetail(id, step) {
-  $('listPage').hidden = true; $('detailPage').hidden = false; $('designsPage').hidden = true; $('setupPage').hidden = true;
+  $('listPage').hidden = true; $('detailPage').hidden = false; $('designsPage').hidden = true; $('setupPage').hidden = true; $('rulesPage').hidden = true;
   if (!runs.length || !runs.find(x => x.id === id)) await loadRuns();
   const r = runs.find(x => x.id === id);
   if (!r) { $('pg').innerHTML = '<p class="note">Không có mẫu này.</p>'; return; }
@@ -450,10 +457,64 @@ async function openDetail(id, step) {
 }
 function route() {
   if (/^#\/setup/.test(location.hash)) { showSetup(); return; }
+  if (/^#\/rules/.test(location.hash)) { showRules(); return; }
   const d = location.hash.match(/^#\/designs(?:\/(\w+))?/);
   if (d) { showDesigns(d[1]); return; }
   const m = location.hash.match(/^#\/t\/([^/]+)(?:\/(\w+))?/);
   if (m) openDetail(decodeURIComponent(m[1]), m[2]); else showList();
+}
+
+// ---------------------------------------------------------------------------------------------- the prompt-rules page
+// what earlier pictures got wrong, one row each, appended to the image model's prompt of its part (prompt_rules.py;
+// GET|POST /prompt-rules, PUT|DELETE /prompt-rules/{id}); the agent adds rows with the MCP tool prompt_rules
+async function showRules(openPart) {
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"})[c]);
+  ['listPage', 'detailPage', 'designsPage', 'setupPage'].forEach(k => $(k).hidden = true); cur = null;
+  const pg = $('rulesPage'); pg.hidden = false;
+  pg.innerHTML = '<p class="note"><span class="spinner"></span> Đang tải…</p>';
+  let D;
+  try { D = await api('GET', '/prompt-rules'); } catch (e) { pg.innerHTML = `<p class="note err-note">${e.message}</p>`; return; }
+  const when = t => t ? new Date(t * 1000).toLocaleString('vi-VN', {dateStyle: 'short', timeStyle: 'short'}) : '';
+  const sec = P => { const rows = D.rows.filter(r => r.part === P.key);
+    return `<section class="panel stack rl" data-part="${P.key}"><h3>${esc(P.name)} <span class="small">${rows.filter(r => r.on !== false).length}/${rows.length} dòng đang bật · nối vào ${esc(P.where)}</span></h3>
+      <table><thead><tr><th style="width:44px">Bật</th><th>Quy tắc gửi model ảnh (tiếng Anh, ngắn)</th><th style="width:28%">Ghi chú: lỗi gặp ở đâu</th><th style="width:120px"></th></tr></thead><tbody>
+      ${rows.map(r => `<tr data-id="${r.id}" class="${r.on === false ? 'off' : ''}">
+        <td><input type="checkbox" data-k="on" ${r.on === false ? '' : 'checked'}></td>
+        <td><textarea rows="3" data-k="text">${esc(r.text)}</textarea></td>
+        <td><textarea rows="3" data-k="note">${esc(r.note)}</textarea><div class="meta">${esc(r.source || '')} · ${when(r.updated)}</div></td>
+        <td><button data-act="save">Lưu</button> <button data-act="del" title="Xoá dòng">🗑</button> <span class="small" data-msg></span></td></tr>`).join('')}
+      <tr class="new"><td></td><td><textarea rows="2" data-k="text" placeholder="Thêm quy tắc mới…"></textarea></td>
+        <td><textarea rows="2" data-k="note" placeholder="Lỗi đã gặp (mẫu nào, sai gì)"></textarea></td>
+        <td><button data-act="add" class="primary">＋ Thêm</button> <span class="small" data-msg></span></td></tr>
+      </tbody></table>
+      <details ${openPart === P.key ? 'open' : ''}><summary class="small">Prompt sẽ gửi (gốc + các dòng đang bật)</summary><pre style="white-space:pre-wrap;font-size:12px">${esc(P.prompt)}</pre></details>
+    </section>`; };
+  pg.innerHTML = `<header><a href="#/">← Danh sách mẫu</a><h2>Quy tắc prompt</h2>
+    <span class="small">Mỗi dòng là một lỗi ảnh AI đã mắc và quy tắc chặn nó; dòng đang bật được nối vào prompt của phần đó ở lần tạo ảnh sau (mọi mẫu). Agent cũng tự thêm dòng sau khi soát ảnh.</span></header>
+    ${D.parts.map(sec).join('')}`;
+  pg.querySelectorAll('section[data-part]').forEach(secEl => secEl.addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]'); if (!b) return;
+    const tr = b.closest('tr'), msg = tr.querySelector('[data-msg]'), part = secEl.dataset.part;
+    const val = k => tr.querySelector(`[data-k="${k}"]`);
+    b.disabled = true; msg.textContent = '…';
+    try {
+      if (b.dataset.act === 'add') {
+        if (!val('text').value.trim()) throw new Error('chưa có nội dung');
+        await api('POST', '/prompt-rules', {part, text: val('text').value, note: val('note').value});
+      } else if (b.dataset.act === 'save') {
+        await api('PUT', `/prompt-rules/${tr.dataset.id}`, {text: val('text').value, note: val('note').value, on: val('on').checked});
+      } else if (b.dataset.act === 'del') {
+        if (!confirm('Xoá dòng này?')) { b.disabled = false; msg.textContent = ''; return; }
+        await api('DELETE', `/prompt-rules/${tr.dataset.id}`);
+      }
+      showRules(part);
+    } catch (err) { msg.textContent = 'Lỗi: ' + err.message; b.disabled = false; }
+  }));
+  pg.querySelectorAll('input[data-k="on"]').forEach(cb => cb.addEventListener('change', async () => {
+    const tr = cb.closest('tr');
+    try { await api('PUT', `/prompt-rules/${tr.dataset.id}`, {on: cb.checked}); showRules(cb.closest('section').dataset.part); }
+    catch (err) { tr.querySelector('[data-msg]').textContent = 'Lỗi: ' + err.message; }
+  }));
 }
 
 // ---------------------------------------------------------------------------------------------- the setup page
@@ -462,7 +523,7 @@ function route() {
 const AGENT_STEP_VI = {white: '1. Ảnh trắng', split: '2. Tách mảnh', grid: '3. Ghép lưới'};
 async function showSetup() {
   const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"})[c]);
-  $('listPage').hidden = true; $('detailPage').hidden = true; $('designsPage').hidden = true; cur = null;
+  $('listPage').hidden = true; $('detailPage').hidden = true; $('designsPage').hidden = true; $('rulesPage').hidden = true; cur = null;
   const pg = $('setupPage'); pg.hidden = false;
   pg.innerHTML = '<p class="note"><span class="spinner"></span> Đang tải…</p>';
   let S, st;
@@ -708,7 +769,7 @@ async function showDesigns(kind) {
   // a workbench like step 2 / 4: the options bar (template, name, save), the library and the pieces as layers on the
   // left, the template's whole canvas in the middle (zoom / pan). Each piece takes one image; drag it in its box to
   // move it, its corners to scale, the knob to turn it. The ribs (collar, bands) are pieces of their own.
-  $('listPage').hidden = true; $('detailPage').hidden = true; $('setupPage').hidden = true; cur = null;
+  $('listPage').hidden = true; $('detailPage').hidden = true; $('setupPage').hidden = true; $('rulesPage').hidden = true; cur = null;
   const pg = $('designsPage'); pg.hidden = false;
   let kinds = [];
   try { kinds = await api('GET', '/print-templates'); } catch (e) { pg.innerHTML = `<p class="note err-note">${e.message}</p>`; return; }
@@ -1155,12 +1216,15 @@ async function scoreBox(r, step, host, opts = {}) {
   let dock = document.getElementById('scdock');
   if (!dock) {
     dock = Object.assign(document.createElement('div'), {id: 'scdock', className: 'scdock'}); document.body.appendChild(dock);
-    setInterval(() => dock.querySelectorAll('.scorebox').forEach(b => { if (!b._host.isConnected) b.remove(); }), 700);
+    // pages are hidden, not removed, when the route changes: hide the pill while its step is not on screen
+    setInterval(() => dock.querySelectorAll('.scorebox').forEach(b => {
+      if (!b._host.isConnected) b.remove(); else b.hidden = !!b._host.closest('[hidden]');
+    }), 300);
   }
   dock.querySelectorAll('.scorebox').forEach(b => { if (!b._host.isConnected || (b._host === host && b._step === step)) b.remove(); });
   const box = document.createElement('div'); box.className = 'scorebox'; box.title = 'Bấm để xem chi tiết điểm';
   box._host = host; box._step = step;
-  dock.appendChild(box);
+  dock.appendChild(box); box.hidden = !!host.closest('[hidden]');
   let last = null, err = '';
   const title = STEP_VI[step] || step;
   const popup = () => {

@@ -16,6 +16,14 @@ from PIL import Image as PILImage
 
 from fullprint.service import AopError, Service
 
+WAIT_MAX = 55.0  # s: leave room for transport / tool overhead below the client's timeout
+# 75 s still timed out in round 36. Return the running job with its id and poll it again; never start a second job.
+
+
+def _w(s: float) -> float:
+    return min(float(s or 0), WAIT_MAX)
+
+
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 INSTRUCTIONS = """AOP (all-over-print / cut-and-sew) mockups, 0đ. From one garment photo:
@@ -55,16 +63,19 @@ THREE STEPS, ONE AT A TIME (each checked before the next; the skill fullprint-mo
          From a reference: `grid_reference_brief` (read the photo, write notes; skill fullprint-grid-reference) ->
          `grid_reference` notes=... once per template (job: the image model dresses the white garment in
          the numbered squares) -> per piece `grid_reference_view` (reference | now, rulers) -> read where each label
-         sits on the reference -> `grid_labels` [{label, x, y}] bends a dense grid through them.
+         sits on the reference -> `grid_labels` mode=bend [{label, x, y}] bends the fit through them; a piece whose
+         labels are not used: `grid_reference_skip` with the reason. Every F / B / L / R needs one of the two, or
+         `scores` step=reference fails.
          `grid_reset` drops a saved grid (back to the machine's fit).
-REVIEW   `scores` (every step, pass 90) -> `print_review` (the numbered squares as they print on the whole garment or a
+         A cap (crown, brim): `cap_pose` turns / shapes the solid the print lies on (yaw, pitch, roll, a, c, tilt, bend), no point edits.
+REVIEW   `scores` (every step, pass 95) -> `print_review` (the numbered squares as they print on the whole garment or a
          piece / box, print defects tinted and numbered worst first) -> zoom into each spot and each seam."""
 
 TOOLS = ("step_white", "step_split", "step_check", "grid_auto", "grid_check", "grid_edit", "grid_undo",
-         "grid_reference", "grid_reference_diff", "grid_reference_brief", "grid_reference_lesson", "sleeve_view", "grid_reference_view", "grid_labels", "grid_reset", "print_review", "scores", "template_auto", "template_create", "preview", "mockup_render", "print_files_render", "jobs_wait", "template_get",
+         "grid_reference", "grid_reference_diff", "grid_reference_brief", "grid_reference_lesson", "prompt_rules", "sleeve_view", "grid_reference_view", "grid_labels", "grid_reference_skip", "grid_reset", "cap_pose", "print_review", "scores", "template_auto", "template_create", "preview", "mockup_render", "print_files_render", "jobs_wait", "template_get",
          "segment_subject", "piece_add", "piece_update", "piece_delete", "shading_extract", "mesh_build", "pins_set",
          "seam_link", "piece_placement_set", "template_locate", "template_publish", "batch",
-         "aop_view", "aop_pixels", "aop_issues", "labels_edit", "labels_refine", "labels_drag", "seam_graph", "seam_graph_edit", "labels_undo", "labels_apply", "seam_lines", "border_tour", "user_marks", "mark_done")
+         "aop_view", "aop_pixels", "aop_issues", "labels_edit", "labels_refine", "labels_drag", "seam_graph", "seam_graph_edit", "labels_undo", "labels_apply", "seam_lines", "border_tour", "user_marks", "mark_done", "agent_feedback")
 
 Guard = Callable[[Context, Callable[[], Any]], Awaitable[Any]]
 
@@ -135,7 +146,7 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
         def go():
             svc = get_service()
             job = svc.print_job(req)
-            return svc.wait(job["id"], wait_s) if wait_s else job
+            return svc.wait(job["id"], _w(wait_s)) if wait_s else job
 
         return await call(ctx, go)
 
@@ -251,7 +262,8 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
     @server.tool(annotations=READ)
     async def aop_view(ctx: Context, template_id: str, box: list[float] | None = None, scale: float | None = None,
                        base: str = "photo", fill: float = 0.0, outline: bool = True, grid: bool | None = None,
-                       marks: list[dict] | None = None, defects: bool = False) -> list[Image | TextContent]:
+                       marks: list[dict] | None = None, defects: bool = False,
+                       seams: bool = False) -> list[Image | TextContent]:
         """Look at the panel map, zoomed. `box` [x0, y0, x1, y1] photo px (x1, y1 exclusive; default the whole photo),
         `scale` screen px per photo px (default: fit ~1100 px; >= 8 draws a pixel grid). `base`: photo (what the
         mockup is drawn on; after step 1 it is the white garment), white (the AI's white garment), original (the photo
@@ -260,9 +272,13 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
         where garment meets not-garment; `fill` 0-1 tints each px with its panel colour. A ruler on top / left gives
         photo coordinates. `marks` [{box, text}] frames boxes. `defects`: paint the px each `aop_issues` check
         counts (fringe red, uncovered yellow, bleed cyan, jagged magenta, off_edge orange, skin_in green) - to see
-        exactly what it flags, and whether it is right. Returns the PNG (lossless) and the mapping."""
+        exactly what it flags, and whether it is right. `seams`: dots on the stitches the image model traced
+        (seamlines.png, light blue) and, bright green, the middle line `off_seam` judges each piece / piece border
+        against, orange where that line moves onto the photo's own narrow stitch groove (seamlines.seat): a border
+        on the green OR the orange line is not flagged. A flag left where you see the groove elsewhere: say so with
+        both positions (agent_feedback kind=check). Returns the PNG (lossless) and the mapping."""
         data, info = await call(ctx, lambda: get_service().pixel_view(template_id, box, scale, base, fill, outline,
-                                                                       grid, marks, defects))
+                                                                       grid, marks, defects, seams))
         return [Image(data=data, format="png"), TextContent(type="text", text=json.dumps(info))]
 
     @server.tool(annotations=READ)
@@ -352,7 +368,7 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
         def go():
             svc = get_service()
             job = svc.seam_lines_job(template_id, fresh=bool(fresh))
-            return svc.wait(job["id"], wait_s) if wait_s else job
+            return svc.wait(job["id"], _w(wait_s)) if wait_s else job
         return await call(ctx, go)
 
     @server.tool(annotations=WRITE)
@@ -413,7 +429,7 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
         def go():
             svc = get_service()
             job = svc.auto_job(template_id, provider, review_rounds, publish)
-            return svc.wait(job["id"], wait_s) if wait_s else job
+            return svc.wait(job["id"], _w(wait_s)) if wait_s else job
         return await call(ctx, go)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
@@ -425,19 +441,20 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
         def go():
             svc = get_service()
             job = svc.step_white_job(template_id, provider, fresh)
-            return svc.wait(job["id"], wait_s) if wait_s else job
+            return svc.wait(job["id"], _w(wait_s)) if wait_s else job
         return await call(ctx, go)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
     async def step_split(ctx: Context, template_id: str, provider: str | None = None, wait_s: float = 0,
-                         fresh: bool = False) -> dict:
+                         fresh: bool = False, reuse_paint: bool = False) -> dict:
         """Step 2 alone: the AI paints the panel map over step 1's white photo (kept), then the layers, pieces, meshes,
         seams and light are built and published (~60 s). fresh: paint anew (not the cached map of the same ask).
+        reuse_paint: no image call, build again from the saved map (paint.png) - after a build / harness change.
         A job: `jobs_wait`, then `step_check` step=split."""
         def go():
             svc = get_service()
-            job = svc.step_split_job(template_id, provider, True, fresh)
-            return svc.wait(job["id"], wait_s) if wait_s else job
+            job = svc.step_split_job(template_id, provider, True, fresh, reuse_paint)
+            return svc.wait(job["id"], _w(wait_s)) if wait_s else job
         return await call(ctx, go)
 
     @server.tool(annotations=READ)
@@ -494,6 +511,22 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
           {op: affine, scale?, rotate? (deg, + clockwise), dx?, dy?, center? [x, y]}
           {op: smooth, strength?: 0.5, edges?: false}  unkink (edges: border nodes too, along the border)
           {op: set, nodes: [[c, r, x, y], ...]}  single nodes exactly at photo px (a corner, a fold at the border)
+          {op: bend, axis: rows|cols, amount}  bow every row (column) of the block symmetrically, its ends kept:
+                                   the middle moves off the chord by amount x the chord (+ down / right; 0.03-0.1);
+                                   a dome's rows, a brim's curve
+          {op: spread, axis: rows|cols, amount}  symmetric stretch along every row (column), ends kept: the middle
+                                   cells x (1 + amount), the end cells x (1 - amount) (-0.95..0.95); a view that
+                                   foreshortens the sides
+          {op: straighten, axis: rows|cols, amount?: 1}  take away this share (0..1) of every row's (column's)
+                                   bow, ends kept: rows bent where they should run straight
+          {op: dome, amount}       a ball under the block: > 0 swells it (middle cells bigger, those toward the
+                                   block's ellipse smaller, as a sphere seen face on), < 0 pinches (-0.9..0.9; 0.2-0.5);
+                                   the ellipse and outside it stay. A cap's crown, a chest, a rounded shoulder
+          {op: cover, max_px?: 8}  nudge the block's nodes (no falloff) while the piece px left bare drop and no
+                                   fold appears: a band's tips, a corner the fit leaves bare (try it before `set`)
+        bend / spread / straighten / dome on a block under 16 cells across first split every cell of the lattice
+        (smoothly, up to 80 cells) so the lines curve, not just the nodes moving apart: the op's report then has
+        `lattice` [cols, rows], and the c / r numbers change (look again before the next op).
         An unknown key is an error. `grid_undo` steps back."""
         def go():
             svc = get_service()
@@ -509,25 +542,27 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
     async def grid_reference(ctx: Context, template_id: str, notes: str | None = None, provider: str | None = None,
-                             wait_s: float = 0, mode: str = "dress", fresh: bool = False) -> dict:
+                             wait_s: float = 0, mode: str = "dress", fresh: bool = False,
+                             view: str | None = None) -> dict:
         """Step 3's reference picture, once per template: the image model (Codex, 0đ - it only draws) dresses step
         1's white garment in the print template's numbered squares (grid_ref.png, ~60-120 s). `notes`: what you read
         on this photo (grid_reference_brief; skill fullprint-grid-reference), added to the prompt and kept (omit:
         the kept notes). mode=refine: the model is given the machine's print instead (seams already right) and only
         makes it look real (folds, light) - its picture keeps the measured geometry; check with grid_reference_diff.
-        fresh=true: draw anew (the same ask otherwise returns the cached picture). A job: `jobs_wait`, then
+        view: front | back | side (kept with the notes; default: back when the photo has B and no F, else front)
+        - what the general rules say the body and sleeves show. fresh=true: draw anew (the same ask otherwise returns the cached picture). A job: `jobs_wait`, then
         grid_reference_view to look at it."""
         def go():
             svc = get_service()
-            job = svc.grid_reference_job(template_id, provider, notes, mode, fresh)
-            return svc.wait(job["id"], wait_s) if wait_s else job
+            job = svc.grid_reference_job(template_id, provider, notes, mode, fresh, view)
+            return svc.wait(job["id"], _w(wait_s)) if wait_s else job
         return await call(ctx, go)
 
     @server.tool(annotations=READ)
     async def grid_reference_diff(ctx: Context, template_id: str) -> list[Image | TextContent]:
         """How far the reference picture moved the print from the machine's (optical flow, px per piece; tint green
         0 -> red 30+ px, arrows = where squares went). Refine-mode pictures should stay within a few px except at
-        folds; a whole piece shifted / red everywhere = the model drew its own layout: redo with a lesson."""
+        folds; a whole piece shifted / red everywhere = the model drew its own layout: do not trust its labels there (Claude fixes the grid; add a lesson for next time)."""
         png, info = await call(ctx, lambda: get_service().grid_reference_diff(template_id))
         return [_image(png), TextContent(type="text", text=json.dumps(info, ensure_ascii=False))]
 
@@ -548,7 +583,7 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
 
     @server.tool(annotations=READ)
     async def scores(ctx: Context, template_id: str, step: str = "all") -> dict:
-        """The build steps' scores 0..100 (pass 90) and what still fails: step white | split | reference | fit (each
+        """The build steps' scores 0..100 (pass 95) and what still fails: step white | split | reference | fit (each
         piece; the step = its worst piece) | all."""
         def go():
             svc = get_service()
@@ -561,6 +596,27 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
         """Drop a piece's saved step-3 grid: the render goes back to the machine's fit (sleeves: the harmonic fit,
         which folds nowhere), then publish. Compare with `grid_check` / `print_review` before and after."""
         return await call(ctx, lambda: get_service().grid_reset(template_id, piece))
+
+    @server.tool(annotations=WRITE)
+    async def cap_pose(ctx: Context, template_id: str, action: str = "get", values: dict | None = None,
+                       add: dict | None = None, keep: list[str] | None = None) -> dict:
+        """A cap's crown and brim print through a solid with a few numbers (capmodel), not a mesh fitted point by
+        point: the crown half an ellipsoid (a, c), the brim a bent sheet (tilt, bend), turned by yaw / pitch / roll,
+        seen in perspective (persp), laid on the photo (scale, tx, ty). action "get" (the pose, what each number
+        does), "fit" (from the crown / brim masks, ~30 s; `keep` holds some numbers), "set" (`values` absolute,
+        `add` relative, e.g. {"yaw": 5}), "undo". Each change publishes: look with mockup_render / print_review."""
+        def go():
+            svc = get_service()
+            if action == "get":
+                return svc.cap_pose(template_id)
+            if action == "fit":
+                return svc.cap_pose_fit(template_id, keep)
+            if action == "set":
+                return svc.cap_pose_set(template_id, values, add)
+            if action == "undo":
+                return svc.cap_pose_set(template_id, undo=True)
+            raise ValueError("action: get | fit | set | undo")
+        return await call(ctx, go)
 
     @server.tool(annotations=WRITE)
     async def sleeve_view(ctx: Context, template_id: str, piece: str, turn: str | float | None = None,
@@ -577,6 +633,52 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
         general rule would prevent (short, an instruction to the image model, no photo-specific places); remove one
         (index) that turned out wrong. No argument: the list."""
         return await call(ctx, lambda: {"lessons": get_service().ref_lessons(add, remove)})
+
+    @server.tool(annotations=WRITE)
+    async def prompt_rules(ctx: Context, part: str | None = None, add: str | None = None, note: str | None = None,
+                           update: str | None = None, text: str | None = None, on: bool | None = None,
+                           remove: str | None = None) -> dict:
+        """The prompt-rules page (app #/rules): what earlier pictures got wrong, one row each, appended to the image
+        model's prompt of its part - white (step 1), split (step 2's panel map), reference (step 3's numbered
+        picture), seamlines. After checking a picture, add a row for every mistake a general rule would prevent
+        (`part`, `add` = a short instruction to the image model, `note` = what went wrong, on which template).
+        `update` a row by id (`text`, `on`, `note`), `remove` one by id. No argument: every row."""
+        def go():
+            svc = get_service()
+            if add:
+                svc.prompt_rule_add({"part": part, "text": add, "note": note or "", "source": "agent"})
+            if update:
+                patch = {k: v for k, v in (("text", text), ("on", on), ("note", note)) if v is not None}
+                svc.prompt_rule_update(update, patch)
+            if remove:
+                svc.prompt_rule_remove(remove)
+            rows = svc.prompt_rules()["rows"]
+            return {"rows": [r for r in rows if not part or r.get("part") == part]}
+        return await call(ctx, go)
+
+    @server.tool(annotations=WRITE)
+    async def agent_feedback(ctx: Context, kind: str | None = None, text: str | None = None,
+                             template_id: str | None = None, piece: str | None = None, where: list | None = None,
+                             evidence: str | None = None, status: str | None = "open") -> dict:
+        """Tell the people who build these tools what you were missing - the way to report it, instead of ending
+        with "do you want me to change the code?". Add a row (`kind`, `text`) whenever:
+        tool    you needed to see / measure / edit something no tool shows or does (say which call and what for);
+        check   a check flags what you verified is right, or passes what is wrong (the two positions, the scale);
+        harness labels_apply / the harness undid or spoiled your edit (where, before / after);
+        grid    the machine's lattice is wrong in a way no grid_edit op fixes (pose, piece, numbers);
+        prompt  Codex keeps drawing a mistake the prompt rules already forbid (which rule, how many times);
+        skill   the skill / rules.md was unclear, wrong or missing a step.
+        `text` = what is missing and what would help; `evidence` = numbers / coordinates; `where` = a box. The same
+        wish already open is counted as a vote, not a new row. No `text`: the rows (`status` open | done | wontfix |
+        all, `kind` to filter), most voted first, the 30 most voted, each cut short (`total` = how many) - read them
+        first: a wish marked done tells you the tool now exists; `kind` narrows it to yours."""
+        def go():
+            svc = get_service()
+            if text:
+                return svc.feedback_add({"kind": kind, "text": text, "template": template_id or "", "piece": piece or "",
+                                         "where": where, "evidence": evidence or "", "source": "agent"})
+            return svc.feedback_list(None if status == "all" else status, kind, brief=True)
+        return await call(ctx, go)
 
     @server.tool(annotations=READ)
     async def grid_reference_brief(ctx: Context, template_id: str) -> list[Image | TextContent]:
@@ -600,7 +702,8 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
 
     @server.tool(annotations=WRITE)
     async def grid_labels(ctx: Context, template_id: str, piece: str, labels: list[dict],
-                          dense: bool = True, local: bool = True, mode: str | None = None) -> list[Image | TextContent]:
+                          dense: bool = True, local: bool = True, mode: str | None = None,
+                          keep_trend: bool = False) -> list[Image | TextContent]:
         """Bend one piece's grid through the labels you read on the reference: labels [{label: "F54", x, y}] = photo
         px of that square's centre on the REFERENCE (only labels you can read clearly; a repeated or wrong number:
         leave it out). The code knows each label's place on the template; moves are averaged smoothly, a label that
@@ -615,16 +718,27 @@ def register(server, get_service: Callable[[], Service], guard: Guard) -> None:
         (the reference's overall shift / squeeze / tilt left out, only the rows' bending taken; none at the seams,
         free along an arm covering the piece; eased where it would fold). Skip labels of squares a seam cuts (the
         shoulder row, the edge columns, the row at the hem): their text is not at the square's centre. Skip a
-        piece whose numbers on the reference are wrong (repeated / out of order)."""
+        piece whose numbers on the reference are wrong (repeated / out of order).
+        keep_trend=true (mode=bend): also take the reference's overall shift / squeeze, when its rows sit where the
+        photo's do and the machine's are off - a hoodie front: the reference hides the neckline inside the hood, the
+        machine pins it on the hood's edge (rows ~30 px low, the neck drawn out: grid_check hood_neck). A front's edge
+        along the hood is never held as a seam. Returns used / unknown labels."""
         def go():
             svc = get_service()
-            info = svc.grid_labels(template_id, piece, labels, dense, local, mode)
+            info = svc.grid_labels(template_id, piece, labels, dense, local, mode, keep_trend)
             return info, svc.grid_view(template_id, piece)
         info, (png, view) = await call(ctx, go)
         return [_image(png), TextContent(type="text", text=json.dumps({**info, "view": view}, ensure_ascii=False))]
 
+    @server.tool()
+    async def grid_reference_skip(ctx: Context, template_id: str, piece: str, reason: str) -> dict:
+        """The reference step's decision for a piece (F / B / L / R) when its labels are NOT used: why (Codex drew its
+        squares wrong - which, the bend made the print worse - by how much, ...). Every fit piece needs a decision -
+        grid_labels mode=bend or this - or `scores` step=reference fails. Drops a bend kept for the piece."""
+        return await call(ctx, lambda: get_service().grid_reference_skip(template_id, piece, reason))
+
     @server.tool(annotations=READ)
     async def jobs_wait(ctx: Context, job_id: str, timeout_s: float = 30) -> dict:
-        """Wait up to `timeout_s` s (max 300) for a job; returns it (status queued / running / done / failed,
-        result files, error, ms)."""
-        return await call(ctx, lambda: get_service().wait(job_id, timeout_s))
+        """Wait up to `timeout_s` s (max 75: a longer call is cut off by the client) for a job; returns it (status
+        queued / running / done / failed, result files, error, ms). Still running: call it again."""
+        return await call(ctx, lambda: get_service().wait(job_id, _w(timeout_s)))

@@ -63,3 +63,14 @@ def test_white_check_flags_print_left():
     white[80:120, 80:120] = (30, 30, 200)  # a print patch left
     c = checks.white_check(orig, white, g)
     assert c["colour_left"] > 0.05 and not c["ok"]
+
+
+def test_cover_reaches_a_bare_corner_without_folding():
+    mask = _mask(50, 50, 250, 250)
+    P = _grid(50, 50, 250, 250)
+    P[0] = (62, 62)  # the top-left corner pulled in: a bare wedge of the piece
+    before = checks.grid_check(P, 10, 10, mask)
+    Q, rep = checks.grid_ops(P, 10, 10, [{"op": "cover", "cols": [0, 1], "rows": [0, 1], "max_px": 16}], mask)
+    after = checks.grid_check(Q, 10, 10, mask)
+    assert after["uncovered_px"] < before["uncovered_px"] / 3
+    assert after["folds"] == 0 and rep[0]["nodes"] >= 1

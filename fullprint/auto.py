@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+from fullprint import prompt_rules
 from fullprint.layers import PAINT_PROMPT, cutouts, overlay, pieces_of, split_cuffs
 from fullprint import quality
 from fullprint.layers import build as build_layers
@@ -181,12 +182,79 @@ def regions(garment: np.ndarray, pieces: list[dict], occluders: list) -> dict[st
     return out
 
 
+JOIN_SHARE = 0.08  # a part this big (of the piece) is a real part of it, cut off by something in front
+JOIN_SLACK = 0.15  # the bridge: px whose way from one part to the other is at most this much longer than the gap
+JOIN_SKIP = ("collar", "hood", "hem", "pocket")  # never bridged over: the neck opening is not a gap
+
+
+def join_parts(mask: np.ndarray, lab: np.ndarray, skip_labels=()) -> np.ndarray:
+    """A piece cut into big parts by something in front of it (a forearm across the body splits the front into its
+    chest and its belly, a hand over a sleeve splits upper arm and forearm: rounds 14, 17) as ONE region for its
+    shape (outline, mesh, grid): each part joined to the biggest over the gap between them - the px whose distance to
+    one part plus the other's is within the gap (+ slack), inside the garment's closed silhouette, not a band.
+    outline_of kept the biggest part only, so the rest printed nothing (coverage 0.55). The mask stays the px."""
+    m = (np.asarray(mask) > 0).astype(np.uint8)
+    n, cc, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    if n <= 2:
+        return m
+    tot = float(st[1:, cv2.CC_STAT_AREA].sum())
+    big = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] >= JOIN_SHARE * tot]
+    if len(big) < 2:
+        return m
+    big.sort(key=lambda i: -st[i, cv2.CC_STAT_AREA])
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (61, 61))
+    lab = np.asarray(lab)
+    garment = cv2.morphologyEx((lab > 0).astype(np.uint8), cv2.MORPH_CLOSE, k).astype(bool)
+    skip = np.isin(lab, list(skip_labels))
+    out = (cc == big[0]).astype(np.uint8)
+    for i in big[1:]:
+        b = (cc == i).astype(np.uint8)
+        da = cv2.distanceTransform(1 - out, cv2.DIST_L2, 5)
+        db = cv2.distanceTransform(1 - b, cv2.DIST_L2, 5)
+        gap = float(da[b > 0].min())
+        # over the garment's closed silhouette, or over what is not garment inside the two parts' hull: a bare
+        # forearm thicker than the closing (round 22: ~110 px of skin, the 61 px closing left it open, nothing joined)
+        hull = np.zeros(m.shape, np.uint8)
+        pts = cv2.findNonZero(out | b)
+        cv2.fillPoly(hull, [cv2.convexHull(pts)], 1)
+        allowed = (garment | ((hull > 0) & (lab == 0))) & ~skip
+        bridge = (da + db <= gap * (1 + JOIN_SLACK) + 4) & allowed
+        # the whole not-garment patch inside the hull that touches both parts (the forearm's full width, not only
+        # its narrowest crossing: a notch left the side seam pinned 40 px inside the body); the neck opening touches
+        # one part only
+        free = ((hull > 0) & (lab == 0) & ~skip & ((out | b) == 0)).astype(np.uint8)
+        nf, fc = cv2.connectedComponents(free, connectivity=4)
+        if nf > 1:
+            k3 = np.ones((3, 3), np.uint8)
+            ta = set(np.unique(fc[cv2.dilate(out, k3) > 0])) - {0}
+            tb = set(np.unique(fc[cv2.dilate(b, k3) > 0])) - {0}
+            both = sorted(ta & tb)
+            if both:
+                bridge |= np.isin(fc, both)
+        out = out | b | bridge.astype(np.uint8)
+    return out | m
+
+
+PIECE_MIN = 0.0008  # share of the photo: a smaller painted piece is a stray patch, not a piece
+BAND_MIN = 0.0002  # a rib band is a thin strip: da6b54's whole collar (600x804 photo) is 411 px, 0.00085 of it
+
+
+def piece_min_area(piece: str, w: int, h: int) -> float:
+    band = piece.startswith(("collar", "cuff", "hem"))
+    return (BAND_MIN if band else PIECE_MIN) * w * h
+
+
 def outline_of(mask: np.ndarray, min_area: float) -> list | None:
     """The outline (photo px) of a region's main part (parts under a tenth of it dropped), or None if too small."""
     m = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     n, labels, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
-    if n <= 1:
-        return None
+    if n <= 1 or stats[1:, cv2.CC_STAT_AREA].max() < min_area:
+        # a thin rib band (da6b54's collar, 3-5 px wide on a small photo: 411 px, 225 after the opening) breaks up
+        # under the opening and was dropped from the template: the painted px themselves, when big enough
+        m = (mask > 0).astype(np.uint8)
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+        if n <= 1:
+            return None
     big = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
     if stats[big, cv2.CC_STAT_AREA] < min_area:
         return None
@@ -237,6 +305,16 @@ CANDIDATES = {
 class Auto:
     """Runs the automatic build on a Service's template (`svc` = fullprint.service.Service)."""
 
+    def _prompt(self, part: str, kind: str | None = None) -> str:
+        """The part's base prompt (a print kind's own when it has one: a cap is no garment of panels F / B / L / R)
+        plus the rows of the prompt-rules page (prompt_rules.py)."""
+        from fullprint.layers import PAINT_PROMPTS
+        from fullprint.steps.normalize import NORMALIZE_PROMPT, PROMPTS
+        base = {"white": PROMPTS.get(kind, NORMALIZE_PROMPT), "split": PAINT_PROMPTS.get(kind, PAINT_PROMPT)}[part]
+        if kind in PROMPTS or kind in PAINT_PROMPTS:  # the page's rows speak of shirt panels (F42, sleeves, hem)
+            return base
+        return base + prompt_rules.suffix(getattr(self.svc, "root", None), part)
+
     def __init__(self, svc, client, log=None, whiten: bool = True):
         self.svc, self.client, self.whiten = svc, client, whiten
         self.steps: list[dict] = []
@@ -270,7 +348,7 @@ class Auto:
         t0 = time.perf_counter()
         n = len(self.client.usage)
         try:
-            white, info = normalize(self.client, photo)
+            white, info = normalize(self.client, photo, prompt=self._prompt("white", t.printKind))
         except NormalizeError as exc:
             raise ValueError(f"the white version never lined up with the photo: {exc}"[:300]) from None
         white.convert("RGB").save(d / "white.png")
@@ -292,6 +370,7 @@ class Auto:
         geometry, shading = opts.pop("geometry", "white"), opts.pop("shading", "white")
         paint_on = opts.pop("paint_on", "white")  # original: the map is painted on the photo as uploaded (the
         # white photo's garment is moved / slimmed by the image model: panel borders came out 15-20 px off)
+        reuse_paint = bool(opts.pop("reuse_paint", False))  # keep the saved panel map (paint.png): build again only
         reuse_white = bool(opts.pop("reuse_white", False))  # keep step 1's white photo (no new normalise call)
         repaint = int(opts.pop("repaint_borders", 0) or 0)  # > 0: at most this many zoomed border tiles repainted
         # by the image model after the build (pixels.repaint_borders; one call each). Off by default until measured
@@ -313,7 +392,7 @@ class Auto:
             t0 = time.perf_counter()
             n = len(self.client.usage)
             try:
-                white, info = normalize(self.client, photo)
+                white, info = normalize(self.client, photo, prompt=self._prompt("white", t.printKind))
             except NormalizeError as exc:
                 raise ValueError(f"the white version never lined up with the photo: {exc}"[:300]) from None
             cost = sum((r.get("cost_usd") or 0) for r in self.client.usage[n:])
@@ -331,11 +410,15 @@ class Auto:
             photo = Image.fromarray(original).resize(photo.size, Image.LANCZOS)
         rgb = np.asarray(photo)
         t0 = time.perf_counter()
-        n = len(self.client.usage)
-        painted = self.client.edit_image(photo, PAINT_PROMPT)
-        cost = sum((r.get("cost_usd") or 0) for r in self.client.usage[n:])
-        painted.convert("RGB").save(d / "paint.png")
-        self._step("paint", t0, cost_usd=cost)
+        if reuse_paint and (d / "paint.png").is_file():  # rebuild from the saved map: no image call (a harness change)
+            painted = Image.open(d / "paint.png").convert("RGB").resize(photo.size, Image.NEAREST)
+            self._step("paint", t0, reused=True)
+        else:
+            n = len(self.client.usage)
+            painted = self.client.edit_image(photo, self._prompt("split", t.printKind))
+            cost = sum((r.get("cost_usd") or 0) for r in self.client.usage[n:])
+            painted.convert("RGB").save(d / "paint.png")
+            self._step("paint", t0, cost_usd=cost)
         t0 = time.perf_counter()
         painted_a = np.asarray(painted.convert("RGB"))
         if candidates is None:
@@ -362,7 +445,8 @@ class Auto:
             from fullprint.pixels import repaint_borders
             t1 = time.perf_counter()
             n = len(self.client.usage)
-            res["labels"], info = repaint_borders(self.client, res["labels"], rgb, max_tiles=repaint)
+            res["labels"], info = repaint_borders(self.client, res["labels"], rgb, max_tiles=repaint,
+                                                       rules=prompt_rules.suffix(getattr(svc, "root", None), "split"))
             self._step("repaint_borders", t1, cost_usd=sum((r.get("cost_usd") or 0) for r in self.client.usage[n:]),
                        **info)
         on, light = (white_a if geometry == "white" and whiten else rgb), "image"  # cut-outs, light: the template's photo
@@ -374,7 +458,7 @@ class Auto:
 
     def from_labels(self, template_id: str, lab: np.ndarray, garment: np.ndarray, rgb: np.ndarray,
                     publish: bool = True, t0: float | None = None, shading: str = "image",
-                    smooth: bool = True) -> dict:
+                    smooth: bool = True, keep: np.ndarray | None = None) -> dict:
         """Everything after the panel map: the label map (labels.png, 0 = not garment, 1 + index in NAMES), the
         garment (garment.png), the cut-outs, then one piece per panel whose mask is the label map's own pixels
         (mask-<piece>.png: pixel-exact, a person can paint it) and whose mesh follows its outline, seams, light,
@@ -389,6 +473,9 @@ class Auto:
         # snaps); the outline first put where the photo's colour changes (pixels.snap_outline). Off for a map a person painted
         from fullprint.pixels import harness
         smoothed = harness(lab, rgb) if smooth else lab
+        built = smoothed  # what the harness alone makes of this map (hand changes NOT kept: see BUILT below)
+        if smooth and keep is not None:  # hand changes since the last build stay as they were drawn (pixels.hand_zone)
+            smoothed = np.where(keep, lab, smoothed)
         seams_smoothed = int((smoothed != lab).sum())
         if seams_smoothed:  # the garment's alpha follows the moved outline
             garment = garment.copy()
@@ -396,6 +483,11 @@ class Auto:
             garment[(smoothed == 0) & (lab > 0)] = 0.0
         lab = smoothed
         Image.fromarray(lab.clip(0, 255).astype(np.uint8)).save(d / "labels.png")
+        if smooth:  # what the harness alone made: the next labels_apply keeps whatever differs from it (hand_zone).
+            # Saved with the kept hand changes in it, a hand edit counted as "built" after one apply and the next
+            # apply snapped it back to the image model's line (agent_feedback a24e243110, gen0029 armhole)
+            from fullprint.pixels import BUILT
+            Image.fromarray(built.clip(0, 255).astype(np.uint8)).save(d / BUILT)
         Image.fromarray((garment * 255 + 0.5).astype(np.uint8)).save(d / "garment.png")
         (d / "layers").mkdir(exist_ok=True)
         for f in (d / "layers").glob("*.png"):
@@ -431,6 +523,11 @@ class Auto:
             regions_[p["piece"]] = (p.get("mask") if p.get("mask") is not None else geo == p["label"]).astype(np.uint8)
             painted[p["piece"]] = regions_[p["piece"]] & (lab == p["label"]).astype(np.uint8)
             regions_[p["piece"] + ":meta"] = p
+        from fullprint.layers import NAMES
+        skip = [NAMES.index(s) + 1 for s in JOIN_SKIP if s in NAMES]
+        for pc in ("F", "B", "L", "R"):  # a body / sleeve cut in two by an arm or a hand in front: one shape
+            if pc in regions_:
+                regions_[pc] = join_parts(regions_[pc], geo, skip)
         front = regions_.get("F")
         if front is not None and front.any():
             xs = np.nonzero(front.any(0))[0]
@@ -439,7 +536,7 @@ class Auto:
         added, dropped = [], []
         metas = [v for k, v in regions_.items() if k.endswith(":meta")]
         for p in sorted(metas, key=lambda q: q["z"]):
-            poly = outline_of(regions_[p["piece"]], 0.0008 * w * h)
+            poly = outline_of(regions_[p["piece"]], piece_min_area(p["piece"], w, h))
             if poly is None:
                 dropped.append(p["piece"])
                 continue
@@ -567,9 +664,8 @@ class Auto:
             svc.update_template(template_id, {"pxPerUnit": round(float(xs.max() - xs.min()) / FRONT_WIDTH_CM, 3)})
         density = float(max(14, round(min(w, h) / 45)))
         added, dropped = [], []
-        min_area = 0.0008 * w * h
         for p in sorted(pieces, key=lambda q: q["z"]):
-            poly = outline_of(reg[p["piece"]], min_area)
+            poly = outline_of(reg[p["piece"]], piece_min_area(p["piece"], w, h))
             if poly is None:
                 dropped.append(p["piece"])
                 continue

@@ -15,6 +15,7 @@ POST /templates/{id}/steps/white|split (one build step, a job) + GET .../steps/w
 GET /templates/{id}/print-grid/{piece}/check (?view=1) + POST .../auto | edit {ops} | undo (step 3, one piece)
 GET /templates/{id}/print-review ?piece= &box=x0,y0,x1,y1 &design= &defects=0 &info=1 (the numbered squares
     rendered, print defects tinted and numbered)
+GET|POST /templates/{id}/cap-pose (a cap's model pose: {fit, keep} | {values, add} | {undo})
 GET|PUT /templates/{id}/print-grid/{piece} (step 3's fit grid: template lattice nodes on the photo)
            GET /templates/{id}/print-template?kind= (its print template + each piece's box on it)
 designs    GET /print-designs?kind=, POST /print-designs {kind, name, image} | {kind, name, pieces: {slot: image},
@@ -258,12 +259,13 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
 
     @route("POST", "/templates/{template_id}/pixels/view")
     async def pixels_view(request, template_id):
-        """{box?, scale?, base?, fill?, outline?, grid?, marks?}: a zoomed PNG of the panel map (X-View-Info: JSON)."""
+        """{box?, scale?, base?, fill?, outline?, grid?, marks?, defects?, seams?}: a zoomed PNG of the panel map (X-View-Info: JSON)."""
         b = await body(request)
         result = await call(lambda: svc(request).pixel_view(template_id, b.get("box"), b.get("scale"),
                                                             b.get("base", "photo"), b.get("fill", 0.0),
                                                             b.get("outline", True), b.get("grid"), b.get("marks"),
-                                                            bool(b.get("defects", False))))
+                                                            bool(b.get("defects", False)),
+                                                            bool(b.get("seams", False))))
         if isinstance(result, Response):
             return result
         data, info = result
@@ -446,6 +448,37 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
     async def set_print_grid(request, template_id, piece):
         return await call(svc(request).set_print_grid, template_id, piece, await body(request))
 
+    # --- the prompt-rules page: what earlier pictures got wrong, one row each (prompt_rules.py) ----------------------
+    @route("GET", "/prompt-rules")
+    async def get_prompt_rules(request):
+        return await call(svc(request).prompt_rules)
+
+    @route("POST", "/prompt-rules")
+    async def add_prompt_rule(request):
+        return await call(svc(request).prompt_rule_add, await body(request))
+
+    @route("PUT", "/prompt-rules/{rid}")
+    async def put_prompt_rule(request, rid):
+        return await call(svc(request).prompt_rule_update, rid, await body(request))
+
+    @route("DELETE", "/prompt-rules/{rid}")
+    async def del_prompt_rule(request, rid):
+        return await call(svc(request).prompt_rule_remove, rid)
+
+    # --- what the agents found missing: tools, checks, harness steps, rules (feedback.py) ----------------------------
+    @route("GET", "/agent-feedback")
+    async def get_agent_feedback(request):
+        q = request.query_params
+        return await call(svc(request).feedback_list, q.get("status", "open"), q.get("kind"))
+
+    @route("POST", "/agent-feedback")
+    async def add_agent_feedback(request):
+        return await call(svc(request).feedback_add, await body(request))
+
+    @route("PUT", "/agent-feedback/{rid}")
+    async def put_agent_feedback(request, rid):
+        return await call(svc(request).feedback_update, rid, await body(request))
+
     # --- setup (who does what) and the agent run --------------------------------------------------------------------------
     @route("GET", "/settings")
     async def get_settings(request):
@@ -503,7 +536,7 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
     async def step_split(request, template_id):
         b = await opt_body(request)
         return await call(svc(request).step_split_job, template_id, b.get("provider") or None,
-                          bool(b.get("publish", True)), bool(b.get("fresh")))
+                          bool(b.get("publish", True)), bool(b.get("fresh")), bool(b.get("reuse_paint")))
 
     @route("GET", "/templates/{template_id}/steps/white/check")
     async def step_white_check(request, template_id):
@@ -538,6 +571,18 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
     async def grid_undo(request, template_id, piece):
         return await call(svc(request).grid_undo, template_id, piece)
 
+    @route("GET", "/templates/{template_id}/cap-pose")
+    async def get_cap_pose(request, template_id):
+        return await call(svc(request).cap_pose, template_id)
+
+    @route("POST", "/templates/{template_id}/cap-pose")
+    async def set_cap_pose(request, template_id):
+        b = await body(request)
+        s = svc(request)
+        if b.get("fit"):
+            return await call(s.cap_pose_fit, template_id, b.get("keep"))
+        return await call(s.cap_pose_set, template_id, b.get("values"), b.get("add"), bool(b.get("undo")))
+
     @route("GET", "/templates/{template_id}/print-review")
     async def print_review(request, template_id):
         q = request.query_params
@@ -562,7 +607,7 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
     async def grid_reference(request, template_id):
         b = await opt_body(request)
         return await call(svc(request).grid_reference_job, template_id, b.get("provider"), b.get("notes"),
-                          b.get("mode") or "dress", bool(b.get("fresh")))
+                          b.get("mode") or "dress", bool(b.get("fresh")), b.get("view"))
 
     @route("GET", "/templates/{template_id}/grid-reference/diff")
     async def grid_reference_diff(request, template_id):
@@ -586,7 +631,7 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
     async def grid_labels(request, template_id, piece):
         b = await body(request)
         return await call(svc(request).grid_labels, template_id, piece, b.get("labels"), b.get("dense", True),
-                          b.get("local", True), b.get("mode"))
+                          b.get("local", True), b.get("mode"), bool(b.get("keep_trend", False)))
 
     # --- render -------------------------------------------------------------------------------------------------------------
     @route("GET", "/templates/{template_id}/preview")

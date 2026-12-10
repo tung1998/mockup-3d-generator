@@ -30,6 +30,19 @@ def test_seam_follows_the_traced_line_and_off_seam_clears():
     assert seamlines.off_lines(out, lines).sum() == 0
 
 
+def test_pocket_topstitching_is_no_seam():
+    # a patch pocket's border is its folded edge; the stitches traced 8 px inside it are its topstitching
+    from fullprint.layers import NAMES
+    lab, _ = _tee()
+    pocket = NAMES.index("pocket") + 1
+    lab[50:85, 50:100] = pocket
+    lines = np.zeros(lab.shape, np.uint8)
+    lines[58, 58:92] = lines[58:80, 58] = lines[58:80, 92] = 255  # 8 px inside the pocket's edge
+    assert seamlines.off_lines(lab, lines).sum() == 0
+    lines[:, 46] = 255  # a real seam drawn off is still judged
+    assert seamlines.off_lines(lab, lines).sum() > 0
+
+
 def test_outline_lines_are_not_seams():
     lab, _ = _tee()
     lines = np.zeros(lab.shape, np.uint8)

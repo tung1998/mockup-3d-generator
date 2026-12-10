@@ -332,6 +332,92 @@ def test_wall_strip_labelled_garment_is_peeled_and_not_regrown():
     assert pixels.tinted_edge(out, photo).sum() == 0
 
 
+def _gap_scene():
+    # a grey wall (205), a white arm (L, x 10-40) and body (F, x 52-100) with the wall seen between them (x 40-52)
+    # down to y 90 where the gap opens; the map gives the gap to F. A grey patch on the arm's own outer edge
+    # (x 10-18, y 30-50, the far side in shade) is cloth.
+    photo = np.full((120, 120, 3), 205, np.uint8)
+    photo[0:90, 10:40] = 232
+    photo[0:90, 52:100] = 236
+    photo[30:50, 10:18] = 205
+    lab = np.zeros((120, 120), np.int32)
+    lab[0:90, 10:40] = pixels.label_value("L")
+    lab[0:80, 40:100] = pixels.label_value("F")  # the gap down to y 80 taken by F; y 80-90 already none
+    lab[80:90, 52:100] = pixels.label_value("F")
+    return photo, lab
+
+
+def test_wall_gap_between_arm_and_body_is_peeled():
+    photo, lab = _gap_scene()
+    gap = pixels.wall_gaps(lab, photo)
+    assert gap[10:80, 42:50].mean() > 0.9  # the wall between arm and body
+    assert not gap[30:50, 10:18].any()  # the arm's own shaded edge stays
+    assert not gap[:, 52:].any() and not gap[:, :40].any()
+    out = pixels.snap_outline(lab, photo)
+    assert (out[10:80, 42:50] == 0).mean() > 0.9
+    assert (out[30:50, 12:18] > 0).all()
+
+
+def test_wall_gap_is_not_counted_as_cloth_left_out():
+    photo, lab = _gap_scene()
+    lab[0:80, 40:52] = 0  # the map right: the gap is none
+    zone = pixels.wall_gap_zone(lab, photo)
+    assert zone[10:80, 42:50].all()
+    assert not pixels.wall_gaps(lab, photo).any()
+
+
+def _dark_wall_scene():
+    # a charcoal backdrop (48), a white sleeve (L, x 30-60) with a 2 px dark contour line on its outer edge (x 30-32),
+    # the map giving L a 20 px strip of backdrop outside it (x 10-30) - round 20 (gen0020): ~24k px of dark wall in
+    # the pieces, no split check flagged it (wall_in / wall_gaps only knew a light / saturated wall)
+    rng = np.random.default_rng(0)
+    photo = np.clip(48 + rng.normal(0, 2, (120, 120, 1)), 0, 255).repeat(3, -1).astype(np.uint8)
+    photo[10:110, 30:60] = 236
+    photo[10:110, 30:32] = 70
+    lab = np.zeros((120, 120), np.int32)
+    lab[10:110, 10:60] = pixels.label_value("L")
+    return photo, lab
+
+
+def test_dark_wall_taken_into_a_piece_is_flagged_and_peeled():
+    photo, lab = _dark_wall_scene()
+    cut = pixels.dark_wall_in(lab, photo)
+    assert cut[14:106, 12:28].mean() > 0.9  # the backdrop strip
+    assert not cut[:, 33:].any()  # the cloth stays
+    maps = pixels.defect_maps(photo, lab, (lab > 0).astype(np.float32))
+    assert maps["wall_in"][14:106, 12:28].mean() > 0.9
+    out = pixels.harness(lab, photo)
+    assert (out[14:106, 12:28] == 0).mean() > 0.9 and (out[14:106, 34:58] > 0).all()
+
+
+def test_dark_wall_check_leaves_a_clean_map_and_a_light_wall_alone():
+    photo, lab = _dark_wall_scene()
+    lab[:, 10:30] = 0  # the map right: the sleeve's own dark contour line (2 px) is no wall strip
+    assert not pixels.dark_wall_in(lab, photo).any()
+    photo2, lab2 = _gap_scene()  # a light grey wall: not this check's
+    assert not pixels.dark_wall_in(lab2, photo2).any()
+
+
+def test_off_edge_leaves_a_seam_centred_in_its_groove_to_off_seam():
+    # two white pieces sewn at y 50: a 5 px groove (dark middle, grey flanks); the border at its middle is right
+    photo = np.full((100, 100, 3), 120, np.uint8)
+    photo[10:90, 10:90] = 235
+    photo[48:53, 10:90] = 200
+    photo[50, 10:90] = 150
+    lab = np.zeros((100, 100), np.int32)
+    lab[10:50, 10:90] = pixels.label_value("F")
+    lab[50:90, 10:90] = pixels.label_value("hem")
+    garment = (lab > 0).astype(np.float32)
+    lines = np.zeros((100, 100), bool)
+    lines[50, 10:90] = True
+    seam = np.zeros((100, 100), bool)
+    seam[49, 15:85] = True
+    without = pixels.defect_maps(photo, lab, garment)["off_edge"]
+    with_lines = pixels.defect_maps(photo, lab, garment, lines=lines)["off_edge"]
+    assert not (with_lines & seam).any()
+    assert with_lines.sum() <= without.sum()
+
+
 def test_wall_rule_leaves_a_coloured_garment_alone():
     photo = np.zeros((80, 80, 3), np.uint8)
     photo[:] = (230, 230, 230)
@@ -373,6 +459,16 @@ def test_marks_and_border_tour(built):
     png, info = svc.border_tour("auto", "all")
     assert png[:4] == b"\x89PNG" and info["tiles"] >= 1 and info["pages"] >= 1
     assert c.post(f"/templates/auto/marks/{m['id']}", json={"delete": True}).json() == {"deleted": m["id"]}
+
+
+def test_marks_inspect_white_even_when_image_copy_is_truncated(built):
+    app, c, d = built
+    # The post-normalize photo is white.png; an interrupted image.png copy must not block looking at marks.
+    Image.open(d / "image.png").save(d / "white.png")
+    (d / "image.png").write_bytes((d / "image.png").read_bytes()[:100])
+    m = c.post("/templates/auto/marks", json={"box": [80, 40, 120, 90], "note": "check white"}).json()
+    png, info = app.state.aop.marks_view("auto", defects=False)
+    assert png[:4] == b"\x89PNG" and info["marks"][0]["id"] == m["id"]
 
 
 def test_fill_nicks_closes_notches_spikes_and_slits():

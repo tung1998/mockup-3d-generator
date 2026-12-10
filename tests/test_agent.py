@@ -2,6 +2,7 @@
 import json
 import os
 import stat
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,6 +10,101 @@ from fastapi.testclient import TestClient
 
 from fullprint import agent
 from fullprint.server import create_app
+
+
+def test_claude_preserves_usage_limit_error(tmp_path, monkeypatch):
+    data = {"is_error": True, "api_error": "usage_limit_reached",
+            "api_error_status": 429, "result": "You've hit your 5-hour limit"}
+    monkeypatch.setattr(agent.subprocess, "run", lambda *a, **kw: SimpleNamespace(
+        stdout=json.dumps(data), stderr="", returncode=1))
+    result = agent.run_claude(agent.load(tmp_path), "reference", "", tmp_path / "run.json")
+    assert not result["ok"]
+    assert result["error_type"] == "usage_limit_reached"
+
+
+@pytest.mark.parametrize("step", ["white", "split"])
+def test_step_runner_limit_records_finished_and_top_level_error(tmp_path, monkeypatch, step):
+    calls = []
+
+    def run(*args):
+        calls.append(args[1])
+        return {"ok": False, "error_type": "usage_limit_reached", "report": "plan limit", "s": 2.1}
+
+    class Svc:
+        def _dir(self, tid):
+            return tmp_path
+
+    monkeypatch.setattr(agent, "run_agent", run)
+    with pytest.raises(RuntimeError, match="plan limit"):
+        agent.AgentRun(Svc(), "abc", agent.load(tmp_path), [step, "grid"], pieces=["F"])("job")
+    state = json.loads((tmp_path / "agent.json").read_text())
+    assert len(calls) == 1
+    assert state["error_type"] == "usage_limit_reached"
+    assert state["status"] == "failed" and state["passed"] is False
+    item = state["steps"][0]
+    assert item["status"] == "failed" and item["passed"] is False
+    assert item["started"] <= item["finished"] <= state["finished"]
+    assert "scores" not in item  # no completed step: do not invent garment scores
+
+
+def test_reference_usage_limit_stops_before_piece_runs(tmp_path, monkeypatch):
+    calls = []
+
+    def run(*args):
+        calls.append(args[1])
+        return {"ok": False, "error_type": "usage_limit_reached", "report": "plan limit"}
+
+    class Svc:
+        def _dir(self, tid):
+            return tmp_path
+
+        def step_score(self, tid, step):
+            return {"score": 20 if step == "reference" else 26, "ok": False}
+
+    monkeypatch.setattr(agent, "run_agent", run)
+    with pytest.raises(RuntimeError, match="usage_limit_reached"):
+        agent.AgentRun(Svc(), "abc", agent.load(tmp_path), ["grid"], pieces=["F", "L"])("job")
+    state = json.loads((tmp_path / "agent.json").read_text())
+    assert len(calls) == 1  # reference only; no calls to an exhausted runner for the pieces
+    assert state["status"] == "failed" and state["passed"] is False
+    grid = state["steps"][0]
+    assert grid["status"] == "failed" and grid["pieces"] == {}
+    assert grid["scores"]["fit"]["score"] == 26 and "finished" in grid
+
+
+@pytest.mark.parametrize("step,score", [
+    ("white", {"score": 60, "ok": False}),
+    ("split", {"score": 95, "ok": False, "pieces": {"L": {"score": 87, "ok": False}}}),
+    ("split", {"score": 94, "ok": False}),
+    ("split", None),
+])
+def test_failed_step_score_stops_before_next_agent(tmp_path, monkeypatch, step, score):
+    calls = []
+
+    def run(*args):
+        calls.append(args[1])
+        return {"ok": True, "report": "runner finished, garment still fails"}
+
+    class Svc:
+        def _dir(self, tid):
+            return tmp_path
+
+        def step_score(self, tid, name):
+            if name == step:
+                if score is None:
+                    raise RuntimeError("cannot score")
+                return score
+            return {"score": 100, "ok": True}
+
+    monkeypatch.setattr(agent, "run_agent", run)
+    with pytest.raises(RuntimeError, match=f"step {step}.*not passed"):
+        agent.AgentRun(Svc(), "abc", agent.load(tmp_path), [step, "grid"], pieces=["F"])("job")
+    state = json.loads((tmp_path / "agent.json").read_text())
+    assert len(calls) == 1
+    assert state["status"] == "failed" and not state["passed"]
+    item = state["steps"][0]
+    assert item["ok"] and item["status"] == "failed" and item["passed"] is False
+    assert item["scores"][step]["ok"] is False and item["finished"] >= item["started"]
 
 
 def test_settings_default_to_codex_and_claude_and_validate(tmp_path):
@@ -21,6 +117,26 @@ def test_settings_default_to_codex_and_claude_and_validate(tmp_path):
         assert c.get("/settings").json()["agent"]["parallel"] == 6  # kept
         st = c.get("/settings/status").json()
         assert "codex" in st["image_providers"] and set(st["skills"]) == {"fullprint-mockup", "fullprint-grid-piece", "fullprint-grid-reference"}
+
+
+def test_piece_run_that_ends_is_not_a_piece_that_passes(tmp_path, monkeypatch):
+    # round 20: the R run ended fine (ok) while its fit was not ok (47 flip px); the state said nothing per piece
+    monkeypatch.setattr(agent, "run_agent", lambda *a: {"ok": True, "report": "done"})
+
+    class Svc:
+        def _dir(self, tid):
+            return tmp_path
+
+        def step_score(self, tid, step):
+            if step == "fit":
+                return {"score": 91, "ok": False, "pieces": {"B": {"score": 100, "ok": True},
+                                                            "R": {"score": 91, "ok": False}}}
+            return {"score": 100, "ok": True}
+
+    (tmp_path / "grid_ref.png").write_bytes(b"x")  # a reference already made: no reference run
+    st = agent.AgentRun(Svc(), "abc", agent.load(tmp_path), ["grid"], pieces=["B", "R"])("job")
+    pieces = st["steps"][0]["pieces"]
+    assert pieces["B"]["passed"] and not pieces["R"]["passed"] and not st["passed"]
 
 
 def test_claude_command_only_gets_the_fullprint_tools():
@@ -45,6 +161,9 @@ def test_agent_run_one_claude_per_step_and_per_piece(tmp_path):
             d.mkdir(parents=True, exist_ok=True)
             return d
 
+        def step_score(self, tid, step):
+            return {"score": 100, "ok": True}
+
     s = agent.load(tmp_path)
     s["agent"]["command"] = str(fake)
     run = agent.AgentRun(Svc(), "abc", s, ["white", "grid"], pieces=["F", "collar"])
@@ -52,7 +171,9 @@ def test_agent_run_one_claude_per_step_and_per_piece(tmp_path):
     assert state["status"] == "done" and [x["step"] for x in state["steps"]] == ["white", "grid"]
     assert set(state["steps"][1]["pieces"]) == {"F", "collar"}
     calls = (tmp_path / "calls.txt").read_text()
-    assert calls.count("--strict-mcp-config") == 3 and "Do ONLY step 1 (white)" in calls and "Piece: collar" in calls
+    # white, the reference picture (on by default: the person, "đều thiếu bước Ảnh lưới tham chiếu"), F, collar
+    assert calls.count("--strict-mcp-config") == 4 and "Do ONLY step 1 (white)" in calls and "Piece: collar" in calls
+    assert "fullprint-grid-reference" in calls
     assert (tmp_path / "t" / "abc" / "agent" / "job1" / "grid-F.json").is_file()
     assert json.loads((tmp_path / "t" / "abc" / "agent.json").read_text())["status"] == "done"
     os.remove(tmp_path / "calls.txt")
@@ -104,6 +225,9 @@ def test_agent_run_with_codex_cli(tmp_path, keep_env):
             d = tmp_path / "t" / tid
             d.mkdir(parents=True, exist_ok=True)
             return d
+
+        def step_score(self, tid, step):
+            return {"score": 100, "ok": True}
 
     s = agent.load(tmp_path)
     s["agent"]["runner"] = "codex-cli"

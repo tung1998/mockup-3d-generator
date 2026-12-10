@@ -17,6 +17,15 @@ NORMALIZE_PROMPT = (
 )
 
 
+CAP_NORMALIZE_PROMPT = (
+    "Edit this photo: remove every printed design, graphic, text and logo from the cap's printed front panel and "
+    "brim, and change those printed panels to plain white fabric, keeping their folds, curvature, shading and "
+    "texture. The mesh side and back panels keep their own colour. "
+    + NORMALIZE_KEEP
+)
+PROMPTS = {"cap": CAP_NORMALIZE_PROMPT}  # print kind -> its own prompt (else NORMALIZE_PROMPT)
+
+
 class NormalizeError(RuntimeError):
     pass
 
@@ -154,6 +163,9 @@ def align_unprinted(reference: Image.Image, moving: Image.Image, max_shift_px: f
     return cc >= min_cc and shift <= max_shift_px and scale_dev <= 0.05, warp, info
 
 
+FALLBACKS = (align_silhouette, align_backdrop, align_unprinted)  # step 1's checks after the edge ECC
+
+
 def normalize(client, canvas: Image.Image, retries: int = 2, prompt: str = NORMALIZE_PROMPT,
               edit_from: Image.Image | None = None):
     """`edit_from`: the photo the AI edits instead of `canvas` (black first: the black-garment photo, already
@@ -167,7 +179,7 @@ def normalize(client, canvas: Image.Image, retries: int = 2, prompt: str = NORMA
         native = list(out.size)  # the size the AI drew it at: ai_layer.make_layer takes the matte there
         out = out.resize(photo.size, Image.LANCZOS)
         ok, warp, info = align(photo, out)
-        for fallback_check in (align_silhouette, align_backdrop, align_unprinted):
+        for fallback_check in FALLBACKS:
             if ok:
                 break
             ok, warp, fallback = fallback_check(photo, out)

@@ -27,6 +27,10 @@ PALETTE = {  # panel -> (code, printable, z, rgb); every panel takes a design (r
     "hem": ("hem", True, 30, (0, 255, 255)),
     "hood": ("hood", True, 8, (128, 0, 255)),
     "pocket": ("pocket", True, 25, (255, 255, 255)),
+    # a cap (print template "cap"): appended, so the codes of the garment panels in saved labels.png stay as they are
+    "crown": ("crown", True, 10, (128, 64, 0)),
+    "brim": ("brim", True, 20, (0, 128, 128)),
+    "brimunder": ("brimunder", True, 15, (128, 128, 128)),
 }
 NAMES = list(PALETTE)
 BLACK_MAX = 70      # a map pixel this dark is "not garment"
@@ -34,10 +38,11 @@ MATCH_MAX = 110     # farther than this from every palette colour: unknown
 
 PAINT_PROMPT = """Turn this photo into a flat-colour SEGMENTATION MAP of the garment's sewn panels. Keep the exact same image size, framing, pose and every outline exactly where it is in the photo - this map will be laid over this photo pixel for pixel.
 Paint each visible panel of the garment as ONE solid flat colour, no shading, no texture, no outlines, no gradients:
-- front body panel: pure red #FF0000
-- back body panel (only where it is visible, e.g. inside the neckline): orange #FF8000
-- the wearer's LEFT sleeve (on the VIEWER'S RIGHT): pure green #00FF00
-- the wearer's RIGHT sleeve (on the VIEWER'S LEFT): pure blue #0000FF
+- front body panel (the body seen from the front): pure red #FF0000
+- back body panel (the body seen from behind; in a front view only where it shows, e.g. inside the neckline): orange #FF8000
+- the wearer's LEFT sleeve: pure green #00FF00 (on the VIEWER'S RIGHT when the photo shows the front, on the VIEWER'S LEFT when it shows the back)
+- the wearer's RIGHT sleeve: pure blue #0000FF (on the VIEWER'S LEFT when the photo shows the front, on the VIEWER'S RIGHT when it shows the back)
+In a side or 3/4 view the front and back body panels meet at the side seam: paint each side of it in its own colour.
 - neck rib / collar band: yellow #FFFF00
 - sleeve cuffs (rib bands at the wrist): magenta #FF00FF
 - bottom hem rib band: cyan #00FFFF
@@ -45,6 +50,17 @@ Paint each visible panel of the garment as ONE solid flat colour, no shading, no
 - front pocket (kangaroo pocket): white #FFFFFF
 Panel borders must lie exactly on the real seam lines (shoulder / armhole seams, the rib band seams, the pocket stitching). A sleeve hem that is just folded fabric belongs to the sleeve.
 Everything that is not the garment - skin, arms, hands, hair, face, necklace, trousers, background - is solid black #000000. Where an arm or hand is in front of the garment, paint the arm black."""
+
+
+CAP_PAINT_PROMPT = """Turn this photo into a flat-colour SEGMENTATION MAP of the cap's printed panels. Keep the exact same image size, framing and every outline exactly where it is in the photo - this map will be laid over this photo pixel for pixel.
+Paint each visible panel of the cap as ONE solid flat colour, no shading, no texture, no outlines, no gradients:
+- the front crown panel (the tall printed panel above the brim, from the brim's seam up to the top button, between its two side seams): brown #804000
+- the top of the brim (the visor's upper face): teal #008080
+- the underside of the brim (only where it shows): grey #808080
+The panel borders must lie exactly on the real seams: the crown panel stops where it is sewn to the brim and at the seams to the side panels.
+Everything that is not one of these printed panels - the mesh side and back panels, the top button, the strap, the sweatband, hair, skin, hands, the background - is solid black #000000."""
+
+PAINT_PROMPTS = {"cap": CAP_PAINT_PROMPT}  # print kind -> its own panel-map prompt (else PAINT_PROMPT)
 
 
 def classify(painted: np.ndarray) -> np.ndarray:
@@ -808,16 +824,23 @@ def from_colours(rgb: np.ndarray) -> np.ndarray:
 
 
 def split_cuffs(lab: np.ndarray, pieces: list[dict]) -> list[dict]:
-    """The one cuff colour as cuffL / cuffR (the part nearer the L / R sleeve)."""
+    """The one cuff colour as cuffL / cuffR: the sleeve it is sewn to (the L / R sleeve it touches more), else the
+    side of the photo it lies on (arms folded across the body put a cuff on the other sleeve's side)."""
     out = [p for p in pieces if p["piece"] != "cuff"]
     cuff = next((p for p in pieces if p["piece"] == "cuff"), None)
     if cuff is None:
         return out
+    sleeve = {p["piece"]: p["label"] for p in pieces if p["piece"] in ("L", "R")}
     n, cc, stats, cent = cv2.connectedComponentsWithStats((lab == cuff["label"]).astype(np.uint8), connectivity=8)
     for i in range(1, n):
         if stats[i, cv2.CC_STAT_AREA] < 50:
             continue
-        side = "cuffL" if cent[i][0] > lab.shape[1] / 2 else "cuffR"
+        ring = cv2.dilate((cc == i).astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)
+        touch = {s: int((ring & (lab == v)).sum()) for s, v in sleeve.items()}
+        if touch.get("L", 0) != touch.get("R", 0) and max(touch.values(), default=0) >= 10:
+            side = "cuffL" if touch.get("L", 0) > touch.get("R", 0) else "cuffR"
+        else:
+            side = "cuffL" if cent[i][0] > lab.shape[1] / 2 else "cuffR"
         if any(p["piece"] == side for p in out):
             side += str(i)
         out.append({**cuff, "piece": side, "mask": (cc == i)})

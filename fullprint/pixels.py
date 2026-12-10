@@ -44,6 +44,68 @@ def load_labels(d: Path, size: tuple[int, int]) -> np.ndarray:
     return lab
 
 
+BUILT = "labels_built.png"  # the map as the last harnessed build left it (from_labels with the harness on)
+HAND_GROW = 2  # px around a hand change the harness keeps too (its smoothing would eat a fresh edit's ends)
+
+
+def hand_zone(d: Path, lab: np.ndarray) -> np.ndarray | None:
+    """Where the map was changed by hand since the last harnessed build (labels_drag, seam_graph_edit, labels_edit,
+    the editor): the px that differ from labels_built.png, grown by HAND_GROW. labels_apply keeps them as they are:
+    snap_all (the image model's stitch lines, 5-9 px off the groove on some bands) and even_bands (one width for a
+    band that narrows in perspective) used to move a border the agent had just put on the stitches back where it was
+    (the person: gen0011 cuff, gen0021 hem, gen0023 cuff, 2026-12-07). None when there is no build to compare with."""
+    f = d / BUILT
+    if not f.is_file():
+        return None
+    built = np.asarray(Image.open(f).convert("L"), np.int32)
+    if built.shape != lab.shape:
+        return None
+    diff = built != lab
+    if not diff.any():
+        return None
+    return cv2.dilate(diff.astype(np.uint8), np.ones((2 * HAND_GROW + 1,) * 2, np.uint8)) > 0
+
+
+PERSON_LAB, PERSON_MASK = "labels_person.png", "person_mask.png"  # the map as the person last saved it from the
+# editor, and every px they changed there
+PERSON_GROW = 3  # px round the person's own change where border placement checks do not count
+# the checks of WHERE a border lies: the person's own border is right (2026-12-10, gen0043: "tôi sửa đẹp rồi tại sao
+# chấm điểm thấp" - the image model's stitch line ran 8 px beside their armhole on cloth with no groove, L 34)
+PERSON_KINDS = ("off_seam", "seam_inside", "seam_far", "off_edge", "ragged", "jagged", "nick", "wavy", "uneven")
+
+
+def mark_person(d: Path, before: np.ndarray | None, after: np.ndarray) -> None:
+    """The person saved `after` from the editor over `before`: their changed px join person_mask.png and the map
+    is kept as labels_person.png (a later change of those px by anything else ends the exemption)."""
+    if before is None or before.shape != after.shape:
+        return
+    changed = before != after
+    f = d / PERSON_MASK
+    if f.is_file():
+        old = np.asarray(Image.open(f).convert("L")) > 0
+        if old.shape == changed.shape:
+            changed |= old
+    if not changed.any():
+        return
+    Image.fromarray((changed * 255).astype(np.uint8)).save(f)
+    Image.fromarray(after.astype(np.uint8)).save(d / PERSON_LAB)
+
+
+def person_zone(d: Path, lab: np.ndarray) -> np.ndarray | None:
+    """px round the person's own edits that still hold (the map there as they saved it), grown by PERSON_GROW."""
+    fm, fl = d / PERSON_MASK, d / PERSON_LAB
+    if not fm.is_file() or not fl.is_file():
+        return None
+    m = np.asarray(Image.open(fm).convert("L")) > 0
+    pl = np.asarray(Image.open(fl).convert("L"), np.int32)
+    if m.shape != lab.shape or pl.shape != lab.shape:
+        return None
+    hold = m & (pl == lab)
+    if not hold.any():
+        return None
+    return cv2.dilate(hold.astype(np.uint8), np.ones((2 * PERSON_GROW + 1,) * 2, np.uint8)) > 0
+
+
 def save_labels(d: Path, lab: np.ndarray, note: str) -> int:
     """Keep the current map in the history, then write the new one. Returns the history depth."""
     hist = d / "labels_history"
@@ -53,10 +115,14 @@ def save_labels(d: Path, lab: np.ndarray, note: str) -> int:
         stamp = f"{time.time():.3f}"
         (hist / f"{stamp}.png").write_bytes(cur.read_bytes())
         (hist / f"{stamp}.json").write_text(json.dumps({"note": note[:200]}))
+        built = d / BUILT  # undo puts the build mark back too: else hand_zone compares with a later build
+        if built.is_file():
+            (hist / f"{stamp}.built").write_bytes(built.read_bytes())
     files = sorted(hist.glob("*.png"))
     for f in files[:-HISTORY]:
         f.unlink(missing_ok=True)
         f.with_suffix(".json").unlink(missing_ok=True)
+        f.with_suffix(".built").unlink(missing_ok=True)
     Image.fromarray(np.clip(lab, 0, 255).astype(np.uint8)).save(cur)
     return len(files[-HISTORY:])
 
@@ -69,6 +135,10 @@ def undo(d: Path) -> dict:
     last = files[-1]
     note = json.loads(last.with_suffix(".json").read_text()).get("note") if last.with_suffix(".json").is_file() else ""
     (d / "labels.png").write_bytes(last.read_bytes())
+    built = last.with_suffix(".built")
+    if built.is_file():  # labels_built.png as it was then: undoing past a labels_apply must not leave the newer build
+        (d / BUILT).write_bytes(built.read_bytes())  # mark, which turned the hand edits back into "built" px (gen0011)
+        built.unlink()
     last.unlink()
     last.with_suffix(".json").unlink(missing_ok=True)
     return {"undone": note, "left": len(files) - 1}
@@ -126,7 +196,7 @@ def borders(lab: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def view(base: np.ndarray, lab: np.ndarray, box, scale: float | None = None, fill: float = 0.0,
          outline: bool = True, grid: bool | None = None, marks: list | None = None,
-         defects: dict | None = None) -> tuple[Image.Image, dict]:
+         defects: dict | None = None, seams: tuple | None = None) -> tuple[Image.Image, dict]:
     """A zoomed look at `box` of `base` (RGB, photo size): each photo px a scale x scale block (nearest), the panel
     borders drawn ON the pixel edges in their panel's colour (white where garment meets not-garment), the label
     colours filled at `fill` opacity, a pixel grid from 8x, a ruler of photo coordinates on top and left. `marks`:
@@ -182,6 +252,30 @@ def view(base: np.ndarray, lab: np.ndarray, box, scale: float | None = None, fil
         else:
             edge = cv2.resize((right | down).astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST) > 0
             img[edge] = (255, 255, 255)
+    seam_info = {}
+    if seams is not None:  # (traced px, judged middle): the stitches the image model traced, off_seam's yardstick
+        traced, mid = seams[:2]
+        seated = seams[2] if len(seams) > 2 else None
+        kinds = [(traced & ~mid, SEAM_TRACED, "traced_px_here"), (mid, SEAM_JUDGED, "judged_px_here")]
+        if seated is not None:
+            kinds.append((seated & ~mid, SEAM_SEATED, "seated_px_here"))
+        for m, colour, key in kinds:
+            ys, xs = np.nonzero(m[y0:y1, x0:x1])
+            seam_info[key] = int(len(xs))
+            if scale >= 3:  # a dot in the middle of each px block: the border lines stay visible
+                r = max(1, int(scale // 5))
+                for y, x in zip(ys, xs):
+                    cv2.circle(img, (int((x + 0.5) * scale), int((y + 0.5) * scale)), r, colour, -1)
+            else:
+                sel = cv2.resize(m[y0:y1, x0:x1].astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST) > 0
+                img[sel] = colour
+        seam_info = {"seam_lines": {**seam_info, "traced_colour": list(SEAM_TRACED), "judged_colour": list(SEAM_JUDGED),
+                                    "seated_colour": list(SEAM_SEATED),
+                                    "note": "judged = the middle line off_seam measures a piece/piece border against "
+                                            "(> 3 px off it within 15 px is flagged); traced = the rest of what the "
+                                            "image model drew (outline-near, inside a pocket, hem stitching); seated "
+                                            "= the judged line moved onto the photo's own narrow groove where one is "
+                                            "clear: a border on EITHER the judged or the seated line is not off_seam"}}
     out = Image.new("RGB", (W + RULER, H + RULER), (245, 245, 245))
     out.paste(Image.fromarray(img), (RULER, RULER))
     d = ImageDraw.Draw(out)
@@ -209,7 +303,7 @@ def view(base: np.ndarray, lab: np.ndarray, box, scale: float | None = None, fil
     legend = {("none" if v == 0 else NAMES[v - 1]): list(PALETTE[NAMES[v - 1]][3]) if v else [0, 0, 0] for v in present}
     extra = {"defect_colours": {k: list(DEFECT_COLOURS[k]) for k in defects},
              "defect_px_here": {k: int(m[y0:y1, x0:x1].sum()) for k, m in defects.items()}} if defects else {}
-    return out, {**extra, "box": [x0, y0, x1, y1], "scale": round(scale, 3), "size": [W, H], "ruler_px": RULER,
+    return out, {**extra, **seam_info, "box": [x0, y0, x1, y1], "scale": round(scale, 3), "size": [W, H], "ruler_px": RULER,
                  "image_px_to_photo": f"photo_x = {x0} + (image_x - {RULER}) / {round(scale, 3)}; same for y with {y0}",
                  "panels_here": legend}
 
@@ -238,8 +332,157 @@ def pixel_info(photo: np.ndarray, white: np.ndarray | None, lab: np.ndarray, gar
 # --- finding ----------------------------------------------------------------------------------------------------------------
 DEFECT_COLOURS = {"fringe": (255, 0, 0), "uncovered": (255, 220, 0), "bleed": (0, 230, 255), "jagged": (255, 0, 255),
                   "ragged": (160, 0, 255), "cloth_out": (0, 120, 255), "wall_in": (200, 110, 40), "island": (255, 255, 255), "nick": (255, 90, 200), "wavy": (255, 0, 160),
-                  "uneven": (120, 255, 200), "off_seam": (0, 160, 90),
-                  "off_edge": (255, 140, 0), "skin_in": (0, 255, 0)}
+                  "uneven": (120, 255, 200), "off_seam": (0, 160, 90), "patch_off": (0, 90, 255), "seam_inside": (255, 60, 120), "seam_far": (200, 0, 160),
+                  "off_edge": (255, 140, 0), "skin_in": (0, 255, 0), "warm_in": (120, 200, 0)}
+
+
+SEAM_TRACED = (110, 200, 255)  # aop_view seams: what the image model traced (seamlines.png)
+SEAM_JUDGED = (0, 255, 70)  # ... and the part off_seam judges borders against
+SEAM_SEATED = (255, 150, 0)  # ... and that line moved onto the photo's groove (seamlines.seat)
+
+
+PATCH_TOL = 10  # px: a patch pocket's border further than this from every stitch traced inside it is too big
+PATCH_FAR = 40  # ... and no further (a pocket with no traced stitch near a border is not judged there)
+PATCH_ON = ("F", "B")  # the pieces a patch is sewn on: its border with an arm / cuff over it is an occlusion
+
+
+PATCH_EDGE = 18  # Sobel LAB within PATCH_EDGE_R px of a pocket border px: it sits on the opening's folded edge
+PATCH_EDGE_R = 3
+
+
+def patch_off(lab: np.ndarray, lines: np.ndarray, photo: np.ndarray | None = None) -> np.ndarray:
+    """Patch pocket border px (against the body) PATCH_TOL..PATCH_FAR px from the nearest stitch traced inside the
+    pocket. seamlines.guide ignores stitches deeper than PATCH_INSET inside a pocket (its topstitching), so a pocket
+    painted 20-40 px too big - rounded corners, the body's band above it, past the kangaroo openings - was judged by
+    no check (gen0023, 69f8: split 96 with the pocket wrong all round). Its own edge stitches lie 0-8 px inside."""
+    from fullprint.seamlines import PATCH_PIECES
+    out = np.zeros(lab.shape, bool)
+    lines = lines[:lab.shape[0], :lab.shape[1]] > 0
+    body = np.isin(lab, [NAMES.index(k) + 1 for k in PATCH_ON if k in NAMES])
+    near_body = cv2.dilate(body.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    for name in PATCH_PIECES:
+        if name not in NAMES:
+            continue
+        pk = lab == NAMES.index(name) + 1
+        inside = lines[:pk.shape[0], :pk.shape[1]] & pk
+        if not inside.any():
+            continue
+        d = cv2.distanceTransform((~inside).astype(np.uint8), cv2.DIST_L2, 3)
+        out |= pk & near_body & (d > PATCH_TOL) & (d <= PATCH_FAR)
+    if photo is not None and out.any():
+        # a kangaroo pocket's opening is a folded, bound edge with its cover stitch 15-25 px inside: the border on
+        # that fold (a strong edge, Sobel 20-37) is right; a pocket painted too big ends on flat cloth (~9) - gen0026
+        g = cv2.cvtColor(photo[:lab.shape[0], :lab.shape[1]], cv2.COLOR_RGB2LAB).astype(np.float32)
+        mag = np.sqrt(sum(cv2.Sobel(g[..., c], cv2.CV_32F, 1, 0) ** 2 + cv2.Sobel(g[..., c], cv2.CV_32F, 0, 1) ** 2
+                          for c in range(3)))
+        k = 2 * PATCH_EDGE_R + 1
+        out &= cv2.dilate(mag, np.ones((k, k), np.uint8)) < PATCH_EDGE
+    return out
+
+
+# the body only: bands and pockets carry topstitching inside them, and a sleeve shows its own underarm seam along a
+# raised arm (gen0016 R) - no border belongs there
+INNER_PIECES = ("F", "B")
+INNER_NEAR = 64  # px: the stitch starts within this of the outline (a cap / side seam runs in from it); deeper ones are
+# a pocket's or a hood's stitching across the belly (69f8, gen0010, gen0023)
+INNER_DEEP = 16  # px (2026-12-10: 8 -> 16, past off_seam's 15 px reach: a traced line 8 px beside the F/L border was flagged
+# by both, gen0043 L 34): a traced stitch px this far from every border of its piece lies INSIDE the piece
+INNER_LEN = 40  # px: a stretch of such stitch shorter than this is noise
+INNER_SPAN = 12  # px: ... and it must run INTO the piece: its distance to the outline varies by this much
+INNER_SLOPE = 0.25  # ... and by this share of its extent (box diagonal). Topstitch along a hem / sleeve opening keeps
+# one distance from the outline (0.04-0.2 on 9 templates); a cap seam 0.28, a back strip's side seam 0.42
+
+
+def seam_inside(lab: np.ndarray, lines: np.ndarray) -> np.ndarray:
+    """Stitches the image model traced (seamlines.png) running deep inside one body / sleeve piece, from near the
+    outline inwards: a seam the map has no border for - the sleeve cap painted as the body above the shoulder fold
+    (round 34: the cap seam ran 90 px inside F, split 98, the fit's left side 41 px off), the underside of a sleeve
+    painted as F below the armpit (agent_feedback a7ac933132), the back's strip on a turned body left in F
+    (e73ae07ab2). off_seam judges only stitches running along a border (SEAM_SHARE), so no check saw these."""
+    out = np.zeros(lab.shape, bool)
+    lines = lines[:lab.shape[0], :lab.shape[1]] > 0
+    if not lines.any():
+        return out
+    edge = np.zeros(lab.shape, bool)
+    edge[:, :-1] |= lab[:, :-1] != lab[:, 1:]
+    edge[:, 1:] |= lab[:, :-1] != lab[:, 1:]
+    edge[:-1] |= lab[:-1] != lab[1:]
+    edge[1:] |= lab[:-1] != lab[1:]
+    db = cv2.distanceTransform((~edge).astype(np.uint8), cv2.DIST_L2, 3)
+    # depth inside the garment; the frame counts as outline (a hem cut by the frame: its stitching runs along it)
+    g = np.pad((lab > 0).astype(np.uint8), 1)
+    do = cv2.distanceTransform(g, cv2.DIST_L2, 3)[1:-1, 1:-1]
+    ids = [NAMES.index(k) + 1 for k in INNER_PIECES if k in NAMES]
+    cand = lines & np.isin(lab, ids) & (db >= INNER_DEEP)
+    if not cand.any():
+        return out
+    joined = cv2.dilate(cand.astype(np.uint8), np.ones((5, 5), np.uint8))  # traced lines come dotted
+    n, cc = cv2.connectedComponents(joined, connectivity=8)
+    for i in range(1, n):
+        comp = (cc == i) & cand
+        if comp.sum() < INNER_LEN:
+            continue
+        dv = do[comp]
+        ys, xs = np.nonzero(comp)
+        span = float(dv.max() - dv.min())
+        extent = float(np.hypot(xs.max() - xs.min() + 1, ys.max() - ys.min() + 1))
+        if float(dv.min()) <= INNER_NEAR and span >= INNER_SPAN and span >= INNER_SLOPE * extent:
+            out |= comp
+    return out
+
+
+OCCLUSION_EDGES = True  # off_edge also judges piece / piece borders with no traced stitch within OCCLUSION_FAR
+OCCLUSION_FAR = 15
+EDGE_RIDGE = 0.6  # a px at least this share of the strongest gradient within 3 px lies on that edge (its blend)
+EDGE_FLOOR = 0.5  # share of the border's median gradient: weaker is flat cloth texture, no edge
+
+
+def off_edge_px(mag: np.ndarray, border: np.ndarray) -> np.ndarray:
+    """Border px 3-8 px from any edge of the photo: an edge is the strongest quarter of the border's gradients, or
+    a local ridge (a px within EDGE_RIDGE of the strongest gradient within 3 px, above EDGE_FLOOR x the border's
+    median gradient). Only the global quarter flagged a border on the 2-px blend of a dim edge (a sleeve in shade on
+    a dark backdrop) when brighter edges elsewhere set the bar."""
+    strong = mag > np.percentile(mag[border], 75)
+    floor = EDGE_FLOOR * float(np.median(mag[border]))
+    ridge = (mag >= EDGE_RIDGE * cv2.dilate(mag, np.ones((7, 7), np.uint8))) & (mag > floor)
+    near = cv2.distanceTransform((~(strong | ridge)).astype(np.uint8), cv2.DIST_L2, 3)  # on some edge: fine
+    beside = cv2.distanceTransform((~strong).astype(np.uint8), cv2.DIST_L2, 3)  # a strong edge it should be on
+    return (near > 2) & (beside <= 8)
+
+
+RAGGED_SEAM_MIN = 3  # px: a lone 1-2 px step on a piece / piece seam is a curve's rounding (gen0027 F/L), not a tooth
+HAND_RIM = 2  # px from skin outside the garment (fingers over a sleeve) where outline shape / blend flags are skipped
+
+
+def hand_rim(lab: np.ndarray, photo: np.ndarray, r: int = HAND_RIM) -> np.ndarray:
+    """px within `r` of skin lying outside the garment (an occluding hand): the outline there is the hand's own
+    contour (finger gaps, a 1-2 px skin / cloth blend), not the painted map's."""
+    # pale lit fingertips / nails fall under skin()'s saturation bar but are warmer than the cloth beside them
+    sk = (lab == 0) & (skin(photo) | warm_lit(lab, photo))
+    if not sk.any():
+        return np.zeros(lab.shape, bool)
+    return cv2.dilate(sk.astype(np.uint8), np.ones((2 * r + 1,) * 2, np.uint8)) > 0
+
+
+JUNCTION_R = 2  # px round a point where three regions meet (two pieces and none, or three pieces)
+
+
+def junction_zone(lab: np.ndarray, r: int = JUNCTION_R) -> np.ndarray:
+    """px within `r` of a point where three or more regions (none counts) meet: any smoothing rounds such a corner
+    off, so the jagged check (a blur of each region) always flags 1-2 px there that no edit can take away - agents
+    reported it on every band (gen0011, gen0019, gen0021, gen0023 cuff tips and L/cuff/F corners)."""
+    p = np.pad(lab, 1, mode="edge")
+    h, w = lab.shape
+    win = [p[1 + dy:1 + dy + h, 1 + dx:1 + dx + w] for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+    a = win[4]
+    other = [np.where(x != a, x, -1) for x in win]
+    first = np.max(other, axis=0)  # one other label (or -1)
+    second = np.zeros(lab.shape, bool)
+    for x in other:
+        second |= (x >= 0) & (x != first)
+    if not second.any():
+        return second
+    return cv2.dilate(second.astype(np.uint8), np.ones((2 * r + 1,) * 2, np.uint8)) > 0
 
 
 def defect_maps(photo: np.ndarray, lab: np.ndarray, garment: np.ndarray,
@@ -248,9 +491,11 @@ def defect_maps(photo: np.ndarray, lab: np.ndarray, garment: np.ndarray,
     h, w = lab.shape
     _, defects = quality.measure_template(photo, lab, garment)
     maps = {k_: defects[k_] for k_ in ("fringe", "uncovered", "bleed") if k_ in defects}
+    if "uncovered" in maps and "fringe" in maps:
+        maps["uncovered"] = linked_uncovered(maps["uncovered"], maps["fringe"], garment)
     # those compare each px with the mean colour round it (a dark door frame drags the wall's mean away): on the
     # white garment photo a bright saturated px next to neutral cloth is wall / skin, never cloth left out
-    wall = wall_px(lab, photo)
+    wall = wall_px(lab, photo) | wall_gap_zone(lab, photo) | warm_lit(lab, photo) | backdrop_like(lab, photo)
     for k_ in ("fringe", "uncovered"):
         if k_ in maps:
             maps[k_] = maps[k_] & ~wall
@@ -263,10 +508,13 @@ def defect_maps(photo: np.ndarray, lab: np.ndarray, garment: np.ndarray,
             continue
         sm = cv2.GaussianBlur(m, (0, 0), 1.5) > 0.5
         jag |= sm ^ (m > 0.5)
-    maps["jagged"] = jag
-    maps["ragged"] = ragged_seams(lab) | _clusters(ragged_outline(lab))
+    jz = junction_zone(lab) | band_tip_zone(lab)
+    maps["jagged"] = jag & ~jz
+    # a corner where three regions meet, or a band's pointed tip, rounds under any smoothing: `ragged` kept the
+    # same px there after every rebuild (gen0027 collar, agent_feedback 6501c031fd)
+    maps["ragged"] = (_clusters(ragged_seams(lab), RAGGED_SEAM_MIN) | _clusters(ragged_outline(lab))) & ~jz
     maps["cloth_out"] = cloth_left_out(lab, photo)
-    maps["wall_in"] = tinted_edge(lab, photo)
+    maps["wall_in"] = tinted_edge(lab, photo) | dark_wall_in(lab, photo)  # a light / saturated or a dark backdrop
     maps["island"] = islands(lab)
     maps["nick"] = nicks(lab)
     # a band's rim curving on past its tip (band_tip_rims) is a 2-3 px line by nature: not a nick / ragged edge
@@ -274,20 +522,45 @@ def defect_maps(photo: np.ndarray, lab: np.ndarray, garment: np.ndarray,
     if rim.any():
         for k_ in ("nick", "ragged", "jagged"):
             maps[k_] = maps[k_] & ~rim
+    # a hand / fingers in front of the garment: the outline follows the fingers, whose gaps are sharp by nature
+    # and whose rim blends skin into cloth over 1-2 px - neither is a fault of the map (gen0027 L, the person's own
+    # split: 66 px flagged along the fingers, 77). Cloth left out wider than the blend still shows beyond HAND_RIM.
+    hand = hand_rim(lab, photo)
+    if hand.any():
+        for k_ in ("nick", "ragged", "jagged", "fringe", "off_edge"):
+            if k_ in maps:
+                maps[k_] = maps[k_] & ~hand
     maps["wavy"] = wavy_seams(lab)
     maps["uneven"] = uneven_bands(lab)
     if lines is not None:  # the stitches the image model traced (seamlines.png)
-        from fullprint.seamlines import off_lines
-        maps["off_seam"] = off_lines(lab, lines)
+        from fullprint.seamlines import far_lines, off_lines
+        maps["off_seam"] = off_lines(lab, lines, photo=photo)
+        maps["seam_far"] = far_lines(lab, lines)  # 15-40 px beside its stitches: beyond off_seam's reach
+        maps["patch_off"] = patch_off(lab, lines, photo)
+        maps["seam_inside"] = seam_inside(lab, lines)
     g = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
     mag = np.sqrt(sum(cv2.Sobel(g[..., c], cv2.CV_32F, 1, 0) ** 2 + cv2.Sobel(g[..., c], cv2.CV_32F, 0, 1) ** 2
                       for c in range(3)))
     right, down = borders(lab)
     border = right | down
+    if lines is not None and lines.any():
+        # piece / piece seams are judged against the traced stitches (off_seam): a seam centred in its stitch groove
+        # sits 2-3 px from the groove's flanks, which this edge rule would flag. Only the outline is judged here.
+        g = lab > 0
+        outer = np.zeros_like(border)
+        outer[:, :-1] |= right[:, :-1] & (g[:, :-1] != g[:, 1:])
+        outer[:-1, :] |= down[:-1, :] & (g[:-1, :] != g[1:, :])
+        if OCCLUSION_EDGES:
+            # a piece / piece border with no traced stitch near it is no seam but one piece lying over the other (an
+            # arm hanging over the body's side, a pocket's opening): it must sit on the photo's edge as the outline
+            # does. Judged by no check, the painted map's round blobs of a sleeve into the body passed (gen0023)
+            traced = cv2.dilate((lines > 0).astype(np.uint8), np.ones((2 * OCCLUSION_FAR + 1,) * 2, np.uint8)) > 0
+            outer |= border & ~traced
+        border = outer
     if border.any():
-        strong = mag > np.percentile(mag[border], 75)
-        dist = cv2.distanceTransform((~strong).astype(np.uint8), cv2.DIST_L2, 3)
-        maps["off_edge"] = border & (dist > 2) & (dist <= 8)
+        # a white shirt on a white wall: the 1-px grey rim of the cloth is the only edge and the noise round it
+        # moves the "strongest" one px to px - no border position passes (gen0019 collar, 2026-12-08)
+        maps["off_edge"] = border & off_edge_px(mag, border) & ~same_tone(lab, photo)
     sk = skin(photo)
     # skin only where every version agrees: a white tee in warm light passes the rule on the photo, its whitened
     # copy in a warm shadow passes too - the original grey / coloured cloth does not (`white` may be a list)
@@ -299,6 +572,9 @@ def defect_maps(photo: np.ndarray, lab: np.ndarray, garment: np.ndarray,
             hsv_o = cv2.cvtColor(other, cv2.COLOR_RGB2HSV)
             sk &= skin(other) & (hsv_o[..., 1] > WHITE_SKIN_SAT) & (hsv_o[..., 2] > CLOTH_VAL + 10)
     maps["skin_in"] = (lab > 0) & sk & (cv2.erode((lab > 0).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+    # pale lit fingertips / nails, warm backdrop or hair painted as the piece: warmer than the neutral white cloth
+    # beside them though under skin()'s saturation bar (gen0024: 4.4k px of fingertips, skin_in saw 182)
+    maps["warm_in"] = warm_in(lab, photo) & ~maps["skin_in"]
     # a thin occluder cut out of a piece (a necklace): its edges are not outline faults, the geometry bridges it
     gap = bridge_labels(lab) != lab
     if gap.any():
@@ -309,15 +585,16 @@ def defect_maps(photo: np.ndarray, lab: np.ndarray, garment: np.ndarray,
 
 
 def issues(photo: np.ndarray, lab: np.ndarray, garment: np.ndarray, k: int = 12, half: int = 48,
-           white: np.ndarray | None = None, lines: np.ndarray | None = None) -> list[dict]:
+           white: np.ndarray | None = None, lines: np.ndarray | None = None, maps: dict | None = None) -> list[dict]:
     """Where the map looks wrong, worst first: [{box, kinds: {kind: px}, score}]. Kinds:
     fringe / uncovered / bleed (fullprint/steps/edges: cloth left out, wall or skin coloured over), jagged (any border
     off its own smoothed line: staircases and spurs, panel borders included), ragged (a piece/piece seam off its smoothed line at seam scale,
     steps of 3-10 px, or clustered teeth / notches on the outline: smooth_borders fixes it), off_edge (a border with no edge in the
     photo under it but a strong one within 2-8 px: misplaced), skin_in (skin px labelled garment)."""
     h, w = lab.shape
-    maps = defect_maps(photo, lab, garment, white, lines)
-    weight = {"fringe": 2, "uncovered": 2, "bleed": 2, "jagged": 1, "ragged": 1.5, "cloth_out": 2, "wall_in": 2, "island": 2, "nick": 2, "wavy": 1.5, "uneven": 1.5, "off_seam": 1.5, "off_edge": 1.5, "skin_in": 2}
+    if maps is None:
+        maps = defect_maps(photo, lab, garment, white, lines)
+    weight = {"fringe": 2, "uncovered": 2, "bleed": 2, "jagged": 1, "ragged": 1.5, "cloth_out": 2, "wall_in": 2, "island": 2, "nick": 2, "wavy": 1.5, "uneven": 1.5, "off_seam": 1.5, "patch_off": 1.5, "seam_inside": 2, "seam_far": 2, "off_edge": 1.5, "skin_in": 2, "warm_in": 2}
     acc = np.zeros((h, w), np.float32)
     for k_, m in maps.items():
         acc += m.astype(np.float32) * weight[k_]
@@ -576,7 +853,11 @@ def refine_seam(lab: np.ndarray, photo: np.ndarray, box, piece, other=None, band
             nrm2[flip] *= -1
             n_ = len(pts)
             if flatten > 0:
-                smf = cv2.GaussianBlur(pts[None], (0, 0), sigmaX=flatten, sigmaY=0)[0]
+                # twicing (2 S - S S): a plain Gaussian pulls a curve inwards by ~sigma^2 / 2R (2 px on da6b54's
+                # 3 px collar), so wavy_seams flagged smooth curves and flatten_seams pared them; twicing keeps
+                # the curve's own bend and still takes waves of ~10-40 px out
+                s1 = cv2.GaussianBlur(pts[None], (0, 0), sigmaX=flatten, sigmaY=0)
+                smf = (2 * s1 - cv2.GaussianBlur(s1, (0, 0), sigmaX=flatten, sigmaY=0))[0]
                 kk = ((smf - pts) * nrm2).sum(1)
             else:
                 sx = pts[:, 0:1] + ks[None] * nrm2[:, 0:1]
@@ -686,6 +967,49 @@ def wavy_seams(lab: np.ndarray, sigma: float = WAVE_SIGMA) -> np.ndarray:
 
 
 BAND_PIECES = ("collar", "cuff", "hem")  # sewn bands: an even width all along
+# what each band is sewn to: a band lying over another piece (a cuff on the body, the forearm across it) only
+# touches it - that edge is no seam (b9b8's cuff on F was grown into F as two lobes and a tongue into R)
+BAND_SEWN = {"collar": ("F", "B", "hood"), "cuff": ("L", "R"), "hem": ("F", "B", "pocket")}
+
+
+BAND_THIN = 4.0  # a band's seam at least this many times its width long: a strip whose width can be evened
+
+
+def _thin_band(sewn: np.ndarray, med: float) -> bool:
+    """Whether the band is a thin strip along its seam. A cuff seen end-on (a wrist towards the camera) is about as
+    tall as wide: its width from the "free" edge mixes in its sides, and evening it domed b9b8's cuff seam ~15 px."""
+    return float(sewn.sum()) >= BAND_THIN * max(med, 1.0)
+
+
+def _end_zone(med: float) -> float:
+    """px round a band's end (where it meets the outline) its width is not judged nor evened: the nearest free px
+    there is the band's side. 25 px fixed left a 60 px hem domed ~10 px near its ends (b9b8)."""
+    return max(25.0, 1.5 * med)
+
+
+def _sewn_to(lab: np.ndarray, name: str) -> np.ndarray:
+    """Px of the pieces the band `name` is sewn to."""
+    vals = []
+    for k in BAND_SEWN.get(name, ()):
+        try:
+            vals.append(label_value(k))
+        except PixelError:
+            pass
+    return np.isin(lab, vals)
+
+
+def _frame_cut(m: np.ndarray, dmap: np.ndarray) -> np.ndarray | None:
+    """Px of the band `m` nearer the photo's frame than its free edge (a hem cut off by the frame): its width there
+    is unknown - its free edge lies outside the photo - so it is neither judged nor evened. Measured from the free
+    edges left (the hem's ends), it read as far too wide and even_bands cut a diagonal strip of B through it into
+    three parts (gen0018, a back view: hem fit coverage 0.40). None when the band does not touch the frame."""
+    fr = np.zeros(m.shape, bool)
+    fr[0], fr[-1] = m[0], m[-1]
+    fr[:, 0] |= m[:, 0]
+    fr[:, -1] |= m[:, -1]
+    if fr.sum() < 4:
+        return None
+    return cv2.distanceTransform((~fr).astype(np.uint8), cv2.DIST_L2, 3) < dmap
 
 
 def uneven_bands(lab: np.ndarray) -> np.ndarray:
@@ -698,50 +1022,83 @@ def uneven_bands(lab: np.ndarray) -> np.ndarray:
             v = label_value(name)
         except PixelError:
             continue
-        m = lab == v
-        if m.sum() < 200:
-            continue
-        g = lab > 0
-        # the band's free edge (onto not garment) and its sewn edge (onto another piece)
-        free = m & (cv2.dilate((~g).astype(np.uint8), k3) > 0)
-        sewn = m & (cv2.dilate((g & ~m).astype(np.uint8), k3) > 0) & ~free
-        if free.sum() < 20 or sewn.sum() < 20:
-            continue
-        # where the band ends at the garment's outline (a collar at the shoulder) it tapers: not counted
-        triple = free & (cv2.dilate((g & ~m).astype(np.uint8), k3) > 0)
-        if triple.any():
-            sewn &= cv2.distanceTransform((~triple).astype(np.uint8), cv2.DIST_L2, 3) > 25
-        if sewn.sum() < 20:
-            continue
-        dmap = cv2.distanceTransform((~free).astype(np.uint8), cv2.DIST_L2, 3)
-        # the width against its own mean along ~60 px of the seam (it may change slowly with the view): a jump is
-        # a kink
-        wsum = cv2.boxFilter(np.where(sewn, dmap, 0).astype(np.float32), -1, (61, 61), normalize=False)
-        wcnt = cv2.boxFilter(sewn.astype(np.float32), -1, (61, 61), normalize=False)
-        local = wsum / np.maximum(wcnt, 1)
-        med = float(np.median(dmap[sewn]))
-        bad = sewn & ((np.abs(dmap - local) > np.maximum(2.5, 0.12 * local)) |
-                      (np.abs(dmap - med) > max(3.0, 0.15 * med)))
-        out |= bad
+        for m in _band_comps(lab == v):
+            out |= _uneven_one(lab, m, name, k3)
     return _clusters(out, 8)
 
 
-def _band_parts(lab: np.ndarray, v: int):
-    """(band mask, its free edge, its sewn edge away from the ends, the band's median width) or None."""
+def _band_comps(m: np.ndarray, min_px: int = 200) -> list[np.ndarray]:
+    """Each band of one label on its own: both cuffs share the label `cuff` (a raised wrist's cuff and one seen
+    slanting into a pocket), and one width / one length for both judged neither (gen0026: 41 px flagged)."""
+    n, cc, st, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)
+    return [cc == i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] >= min_px]
+
+
+def _uneven_one(lab: np.ndarray, m: np.ndarray, name: str, k3: np.ndarray) -> np.ndarray:
+    out = np.zeros(lab.shape, bool)
+    g = lab > 0
+    # the band's free edge (onto not garment) and its sewn edge (onto another piece)
+    free = m & (cv2.dilate((~g).astype(np.uint8), k3) > 0)
+    sewn = m & (cv2.dilate(_sewn_to(lab, name).astype(np.uint8), k3) > 0) & ~free
+    if free.sum() < 20 or sewn.sum() < 20:
+        return out
+    # where the band ends at the garment's outline (a collar at the shoulder) it tapers: not counted
+    triple = free & (cv2.dilate((g & ~m).astype(np.uint8), k3) > 0)
+    if triple.any():
+        sewn &= cv2.distanceTransform((~triple).astype(np.uint8), cv2.DIST_L2, 3) > 25
+    if sewn.sum() < 20:
+        return out
+    dmap = cv2.distanceTransform((~free).astype(np.uint8), cv2.DIST_L2, 3)
+    cut = _frame_cut(m, dmap)
+    if cut is not None:
+        sewn &= ~cut
+        if sewn.sum() < 20:
+            return out
+    # the width against its own mean along ~60 px of the seam (it may change slowly with the view): a jump is
+    # a kink
+    wsum = cv2.boxFilter(np.where(sewn, dmap, 0).astype(np.float32), -1, (61, 61), normalize=False)
+    wcnt = cv2.boxFilter(sewn.astype(np.float32), -1, (61, 61), normalize=False)
+    local = wsum / np.maximum(wcnt, 1)
+    med = float(np.median(dmap[sewn]))
+    if not _thin_band(sewn, med):
+        return out
+    if triple.any():
+        sewn &= cv2.distanceTransform((~triple).astype(np.uint8), cv2.DIST_L2, 3) > _end_zone(med)
+    return sewn & ((np.abs(dmap - local) > np.maximum(2.5, 0.12 * local)) |
+                   (np.abs(dmap - med) > max(3.0, 0.15 * med)))
+
+
+def _band_parts(lab: np.ndarray, v: int, name: str | None = None, comp: np.ndarray | None = None):
+    """(band mask, its free edge, its sewn edge away from the ends, the band's median width) or None. `comp`: one
+    band of the label (_band_comps) instead of all of them."""
     k3 = np.ones((3, 3), np.uint8)
-    m = lab == v
+    m = (lab == v) if comp is None else comp
     if m.sum() < 200:
         return None
     g = lab > 0
     free = m & (cv2.dilate((~g).astype(np.uint8), k3) > 0)
-    sewn = m & (cv2.dilate((g & ~m).astype(np.uint8), k3) > 0) & ~free
+    to = _sewn_to(lab, name) if name else (g & ~m)
+    sewn = m & (cv2.dilate(to.astype(np.uint8), k3) > 0) & ~free
     triple = free & (cv2.dilate((g & ~m).astype(np.uint8), k3) > 0)
-    if triple.any():
-        sewn &= cv2.distanceTransform((~triple).astype(np.uint8), cv2.DIST_L2, 3) > 25
+    dt = cv2.distanceTransform((~triple).astype(np.uint8), cv2.DIST_L2, 3) if triple.any() else None
+    if dt is not None:
+        sewn &= dt > 25
     if free.sum() < 20 or sewn.sum() < 20:
         return None
     dmap = cv2.distanceTransform((~free).astype(np.uint8), cv2.DIST_L2, 3)
-    return m, free, triple, dmap, float(np.median(dmap[sewn]))
+    cut = _frame_cut(m, dmap)
+    if cut is not None:
+        sewn &= ~cut
+        if sewn.sum() < 20:
+            return None
+    med = float(np.median(dmap[sewn]))
+    if not _thin_band(sewn, med):
+        return None
+    if dt is not None:  # near an end the nearest free px is the band's side, not its opening: off by ~ its width
+        sewn &= dt > _end_zone(med)
+        if sewn.sum() < 20:
+            return None
+    return m, free, triple, dmap, med
 
 
 def even_bands(lab: np.ndarray) -> np.ndarray:
@@ -758,15 +1115,28 @@ def even_bands(lab: np.ndarray) -> np.ndarray:
             continue
         if not (bad & (lab == v)).any():
             continue
-        parts = _band_parts(out, v)
+        for comp in _band_comps(lab == v):
+            if (bad & comp).any():
+                out = _even_one(out, v, name, comp)
+    return out
+
+
+def _even_one(out: np.ndarray, v: int, name: str, comp: np.ndarray) -> np.ndarray:
+    """even_bands for one band (comp: its px on the map before any band was evened)."""
+    out = out.copy()
+    if True:
+        parts = _band_parts(out, v, name, comp=comp & (out == v))
         if parts is None:
-            continue
+            return out
         m, free, triple, dmap, med = parts
-        g = out > 0
+        g = m | _sewn_to(out, name)  # the band moves only over what it is sewn to
         # the band's reach: px close to its free edge, not near its ends, on the band or on a piece next to it
         reach = g & (dmap <= med + 12)
+        cut = _frame_cut(m, dmap)
+        if cut is not None:  # the frame cuts the band there: its width is unknown
+            reach &= ~cut
         if triple.any():
-            reach &= cv2.distanceTransform((~triple).astype(np.uint8), cv2.DIST_L2, 3) > 25
+            reach &= cv2.distanceTransform((~triple).astype(np.uint8), cv2.DIST_L2, 3) > _end_zone(med)
         near_band = cv2.dilate(m.astype(np.uint8), np.ones((25, 25), np.uint8)).astype(bool)
         reach &= near_band
         grow = reach & ~m & (dmap <= med)
@@ -779,9 +1149,10 @@ def even_bands(lab: np.ndarray) -> np.ndarray:
             tmp[grow] = 0
             filled = _join_nearest(tmp, shrink)
             out[shrink] = filled[shrink]
-        ys, xs = np.nonzero(out == v)
-        bx = [xs.min() - 20, ys.min() - 20, xs.max() + 21, ys.max() + 21]
-        out = smooth_seams(out, bx)
+        ys, xs = np.nonzero((out == v) & near_band)
+        if len(xs):
+            bx = [xs.min() - 20, ys.min() - 20, xs.max() + 21, ys.max() + 21]
+            out = smooth_seams(out, bx)
     return out
 
 
@@ -840,18 +1211,48 @@ def smooth_borders(lab: np.ndarray, box=None, only_ragged: bool = False) -> np.n
     return smooth_outline(smooth_seams(lab, box, only_ragged=only_ragged), box, only_ragged=only_ragged)
 
 
+BAND_KEEP = 0.75  # a harness step may leave a rib band no less than this share of its px
+
+
+def keep_bands(before: np.ndarray, after: np.ndarray) -> np.ndarray:
+    """`after` with every rib band (collar, cuff, hem) a step shrank below BAND_KEEP of its px given back: on a small
+    photo a band is 2-5 px wide and snap_outline / flatten_seams pared da6b54's collar from 411 to 195 px, so the
+    template build dropped it and the collar had no print at all."""
+    from fullprint.layers import NAMES
+    out = after
+    for name in BAND_SEWN:
+        if name not in NAMES:
+            continue
+        v = NAMES.index(name) + 1
+        was = before == v
+        n = int(was.sum())
+        if n and int((after == v).sum()) < BAND_KEEP * n:
+            out = out.copy() if out is after else out
+            out[was] = v
+    return out
+
+
 def harness(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
     """Every basic border defect the checks know, fixed in order: stray patches, cloth left out / skin taken in
     and the outline on the colour change (snap_outline), uneven bands (a kinked collar seam), wavy seams, then
     ragged seams and outline. Each step only acts where its check flags something, so a clean map stays."""
-    out = snap_outline(lab, photo)
+    out = peel_dark_wall(lab, photo)  # a dark backdrop taken in first: the outline is then on cloth
+    # fingertips / nails / warm hair painted as the piece: out, before the outline snaps onto the colour change
+    # (the agent cut 8 fingertips with polygons, 60 turns, rounds 24-25)
+    warm = warm_in(out, photo)
+    if warm.any():
+        out = out.copy()
+        out[warm] = 0
+    out = keep_bands(out, snap_outline(out, photo))
     out = even_bands(out)
     wv = wavy_seams(out)
     if wv.any():
+        before = out
         n, cc, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(wv.astype(np.uint8), np.ones((31, 31), np.uint8)))
         for i in range(1, n):
             x, y, w_, h_, _a = st[i]
             out = flatten_seams(out, box=[x - 20, y - 20, x + w_ + 20, y + h_ + 20])
+        out = keep_bands(before, out)
     out = smooth_borders(out, only_ragged=True)
     out = fill_nicks(out)
     # smoothing may round a corner of cloth back off (the armpit under a sleeve's hem): add it back, no smoothing
@@ -860,7 +1261,7 @@ def harness(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
         if not lo.any():
             break
         out = _join_nearest(out, lo)
-    out = fill_nicks(out)
+    out = fill_nicks(peel_dark_wall(peel_wall_gaps(out, photo), photo))  # smoothing may close a wall gap's mouth again
     # a band's rim past its tip is a 2-3 px line: fill_nicks takes it for a spike - put it back last
     return _join_nearest(out, band_tip_rims(out, photo))
 
@@ -985,7 +1386,77 @@ def cloth_left_out(lab: np.ndarray, photo: np.ndarray, band: int = 6) -> np.ndar
             np.maximum.at(far, cc[cand], dout[cand])
             keep = keep[far[keep] >= reach]
         out |= np.isin(cc, keep) & (cc > 0)
-    return out | band_tip_rims(lab, photo)
+    # the scene's wall seen through a gap narrower than the arm beside it is pale too (gen0032)
+    return (out & ~scene_backdrop(lab, photo)) | band_tip_rims(lab, photo) | cloth_between(lab, photo)
+
+
+BETWEEN_SAT, BETWEEN_VAL = 45, 70  # cloth_between: neutral (HSV S <) and not dark (V >) px
+BETWEEN_REACH = 30  # ... within this many px of the garment
+BETWEEN_SKIN = 0.5  # ... in a patch whose ring off the garment (not dark) is at least this share skin
+BETWEEN_WARM = 20  # ... and not warm (R - B >=): hair
+BETWEEN_MIN = 20  # ... of at least this many px
+BETWEEN_BACKDROP = 12  # ... and not within this LAB distance of the scene's backdrop (frame_backdrop)
+
+
+def _has_cap(lab: np.ndarray) -> bool:
+    for name in ("crown", "brim", "brimunder"):
+        try:
+            if (lab == label_value(name)).any():
+                return True
+        except PixelError:
+            pass
+    return False
+
+
+def cloth_between(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
+    """Neutral, not dark px off the garment in a patch that touches it and is otherwise held in by skin: the cloth
+    in shadow between the fingers of a hand on the hip (gen0037, the person 2026-12-10). cloth_left_out looks only
+    6 px out and wants a tinted outside; here the patch reaches ~20 px in, the backdrop beyond the hand is a neutral
+    charcoal and its grey (V 125-165) is far from pale. A patch of the scene's backdrop colour (a white wall seen
+    between the fingers) or running on past BETWEEN_REACH (a grey wall behind a shoulder) is the scene."""
+    out = np.zeros(lab.shape, bool)
+    g = (lab > 0).astype(np.uint8)
+    if not g.any() or _has_cap(lab):  # written for a white garment worn on a body, not a cap on a head
+        return out
+    hsv = cv2.cvtColor(photo, cv2.COLOR_RGB2HSV)
+    sk = skin(photo)
+    dout = cv2.distanceTransform(1 - g, cv2.DIST_L2, 3)
+    # looked for twice as far as kept: a patch that runs on past BETWEEN_REACH is the scene (a grey wall behind a
+    # shoulder, gen0011), not cloth held in between fingers
+    # neutral as the white cloth's shadow is (R - B ~0-5): brown hair passes the saturation bar but is warm (gen0039)
+    warm = photo[..., 0].astype(np.int16) - photo[..., 2].astype(np.int16) >= BETWEEN_WARM
+    cand = (g == 0) & (hsv[..., 1] < BETWEEN_SAT) & (hsv[..., 2] > BETWEEN_VAL) & (dout <= 2 * BETWEEN_REACH) & ~sk \
+        & ~warm
+    if not cand.any():
+        return out
+    n, cc, st, _ = cv2.connectedComponentsWithStats(cand.astype(np.uint8), connectivity=8)
+    touch = cv2.dilate(g, np.ones((3, 3), np.uint8)).astype(bool)
+    h, w = lab.shape
+    L = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
+    L[..., 0] *= 100 / 255
+    L[..., 1:] -= 128
+    bk = frame_backdrop(lab, photo)
+    k5 = np.ones((5, 5), np.uint8)
+    for i in range(1, n):
+        x, y, ww, hh, area = st[i]
+        if area < BETWEEN_MIN or x == 0 or y == 0 or x + ww >= w or y + hh >= h:
+            continue
+        x0, y0, x1, y1 = max(0, x - 12), max(0, y - 12), min(w, x + ww + 12), min(h, y + hh + 12)
+        m = cc[y0:y1, x0:x1] == i
+        if (touch[y0:y1, x0:x1] & m).sum() < 8 or dout[y0:y1, x0:x1][m].max() > BETWEEN_REACH:
+            continue
+        # held in by skin: of its ring off the garment (the dark shadow deep between the fingers not counted) at
+        # least BETWEEN_SKIN skin - a blurred street seen between an arm and the neck is mostly street (gen0036)
+        ring = cv2.dilate(m.astype(np.uint8), k5).astype(bool) & ~m & (g[y0:y1, x0:x1] == 0) \
+            & (hsv[y0:y1, x0:x1, 2] > BETWEEN_VAL)
+        if not ring.any() or sk[y0:y1, x0:x1][ring].mean() < BETWEEN_SKIN:
+            continue
+        if bk is not None and np.linalg.norm(L[y0:y1, x0:x1][m].mean(0) - bk) < BETWEEN_BACKDROP:
+            # the scene's wall seen between the fingers. Not "nearer the wall than the cloth": the cloth's shadow
+            # there (L ~50) sits midway between a charcoal wall (20) and the lit cloth (83)
+            continue
+        out[y0:y1, x0:x1] |= m
+    return out
 
 
 TIP_REACH, TIP_FRAC = 25, 0.3  # px a band's rim may run on past its tip; band px share round a tip (mid edge ~0.5)
@@ -1029,6 +1500,32 @@ def band_tip_rims(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
             cy, cx = int(ys.mean()), int(xs.mean())
             if A[max(0, cy - 6):cy + 7, max(0, cx - 6):cx + 7].mean() < TIP_FRAC:
                 out |= m
+    return out
+
+
+TIP_SHARE = 0.55  # a band px whose 13 px box holds under this share of the band's median share: its pointed end
+TIP_ZONE_R = 3
+
+
+def band_tip_zone(lab: np.ndarray) -> np.ndarray:
+    """Px within TIP_ZONE_R of a band's pointed end (a collar / cuff tip): the garment's outline turns sharply
+    there, so any smoothing rounds it and `ragged` / `jagged` flag px no edit can take away (gen0027 collar tip on
+    the outline, 6 px after every rebuild). Judged against the band's own share so a thin band stays measured."""
+    out = np.zeros(lab.shape, bool)
+    for name in BAND_PIECES:
+        try:
+            v = label_value(name)
+        except PixelError:
+            continue
+        A = (lab == v)
+        if A.sum() < 50:
+            continue
+        share = cv2.boxFilter(A.astype(np.float32), -1, (13, 13))
+        med = float(np.median(share[A]))
+        tip = A & (share < TIP_SHARE * med)
+        if tip.any():
+            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * TIP_ZONE_R + 1,) * 2)
+            out |= cv2.dilate(tip.astype(np.uint8), k).astype(bool)
     return out
 
 
@@ -1082,6 +1579,208 @@ def wall_px(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
     return wall & (ms < CLOTH_SAT + 30) & (cv2.boxFilter(ring, -1, (41, 41), normalize=False) > 3)
 
 
+WARM_TINT = 15  # R-B above the cloth nearby: a sunlit skin highlight, pale but warm (cloth R-B ~0, it +25..40)
+
+
+WARM_IN_TINT = 25  # R-B above the piece's own cloth within 15 px: a fingertip / nail painted as garment
+WARM_IN_ABS = 35  # and R-B itself: fingertips / nails 45-70; warm light bounced onto the cloth's edge 15-25
+WARM_IN_VAL = 185  # and lit (R >=): a fingertip on the shirt is bright (R 215-240); the cloth in the shadow under a
+# forearm lying across the body takes the skin's warm bounce (R 145-175, R-B ~43) and was cut out (gen0043, 2026-12-10)
+WARM_IN_MIN = 30  # px of one such spot (a lone warm px is a print speck / shadow)
+WARM_IN_DEEP = 9  # px from outside the garment: a spot must reach this deep ...
+# ... with this many px. A fingertip lies 20-30 px into the piece; the outline's 1-2 px blend and the warm light a
+# tan backdrop bounces onto the cloth's edge (5-8 px, dfe2c0de0006) do not
+WARM_IN_CORE = 10
+
+
+def warm_in(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
+    """Garment px warmer (R >= G >= B, R-B more than WARM_IN_TINT above the same piece's px within 15 px) than the
+    cloth round them, in spots of >= WARM_IN_MIN px touching px outside the garment: fingers / nails resting on the
+    shirt painted as the piece. On the white garment image the cloth is neutral (R-B ~0-5) and lit fingertips are
+    pale (S ~50, under skin()'s saturation bar) but warm (R-B 40-70): skin_in caught 182 of ~4.4k such px (gen0024)."""
+    r, gr, b = (photo[..., i].astype(np.float32) for i in range(3))
+    tint = r - b
+    out = np.zeros(lab.shape, bool)
+    on = lab > 0
+    outside = cv2.dilate((~on).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    for p in np.unique(lab[on]):
+        g = (lab == p).astype(np.float32)
+        n = cv2.boxFilter(g, -1, (31, 31), normalize=False)
+        # the median-like base: the piece's tint with the warm px themselves down-weighted (a 30 px fingertip in a
+        # 31 px box would lift a plain mean); a clipped tint keeps the base on the cloth
+        base = cv2.boxFilter(np.minimum(tint, 15) * g, -1, (31, 31), normalize=False) / np.maximum(n, 1)
+        out |= (lab == p) & (r >= gr) & (gr >= b) & (tint - base > WARM_IN_TINT) & (tint >= WARM_IN_ABS) \
+            & (r >= WARM_IN_VAL)
+    if not out.any():
+        return out
+    n_, cc, stats, _ = cv2.connectedComponentsWithStats(out.astype(np.uint8), connectivity=8)
+    keep = np.zeros(n_, bool)
+    touch = np.bincount(cc[outside & out], minlength=n_)
+    # thick, not the 1-2 px blend of the outline with the skin / a warm backdrop beside it (every sample had one)
+    deep = cv2.distanceTransform(on.astype(np.uint8), cv2.DIST_L2, 3) >= WARM_IN_DEEP
+    core = np.bincount(cc[deep & out], minlength=n_)
+    keep[1:] = (stats[1:, cv2.CC_STAT_AREA] >= WARM_IN_MIN) & (touch[1:] > 0) & (core[1:] >= WARM_IN_CORE)
+    return keep[cc]
+
+
+def warm_lit(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
+    """Px outside the garment warmer (R >= G >= B, R-B more than WARM_TINT above the garment px within 15 px) than
+    the cloth beside them: skin in bright sun is nearly white (S ~30) yet warm, never cloth left out. Cloth in a warm
+    shadow is as warm as the cloth beside it, so it is not taken."""
+    r, gr, b = (photo[..., i].astype(np.float32) for i in range(3))
+    tint = r - b
+    g = (lab > 0).astype(np.float32)
+    n = cv2.boxFilter(g, -1, (31, 31), normalize=False)
+    mean = cv2.boxFilter(tint * g, -1, (31, 31), normalize=False) / np.maximum(n, 1)
+    return (lab == 0) & (n > 3) & (r >= gr) & (gr >= b) & (tint - mean > WARM_TINT)
+
+
+BACKDROP_NEAR = 2.0  # dE: a px outside the garment this much closer to the backdrop beside it than to the cloth
+BACKDROP_SAME = 6.0  # dE: cloth and backdrop closer than this: the edge can not be judged by colour at all
+
+
+SMOOTH_RATIO = 0.5  # a px outside whose local detail is under this share of the cloth's beside it: backdrop
+SMOOTH_CLOTH = 1.0  # the cloth's detail (mean |grey - blur 1.5|) must be at least this to judge by it
+# and at most this: a ring full of hair / fold edges (9129c0de0001 F, 6.9) makes any cloth look smooth beside it - a
+# blurred white shirt left out under the hair went unflagged
+SMOOTH_CLOTH_MAX = 4.0
+
+
+def _side_means(lab: np.ndarray, photo: np.ndarray):
+    """(LAB photo, cloth mean 3-10 px in, its count, backdrop mean 6-16 px out, its count, cloth detail mean,
+    px detail = median 5x5 of |grey - blur 1.5|): what backdrop_like / same_tone compare."""
+    g = (lab > 0).astype(np.uint8)
+    din = cv2.distanceTransform(g, cv2.DIST_L2, 3)
+    dout = cv2.distanceTransform(1 - g, cv2.DIST_L2, 3)
+    L = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
+    L[..., 0] *= 100 / 255
+    L[..., 1:] -= 128
+
+    def mean(ring, img):
+        r = ring.astype(np.float32)
+        n = cv2.boxFilter(r, -1, (31, 31), normalize=False)
+        if img.ndim == 2:
+            return cv2.boxFilter(img * r, -1, (31, 31), normalize=False) / np.maximum(n, 1), n
+        return np.dstack([cv2.boxFilter(img[..., c] * r, -1, (31, 31), normalize=False) for c in range(3)]) / \
+            np.maximum(n, 1)[..., None], n
+
+    cring = (din >= 3) & (din <= 10)
+    cloth, nc = mean(cring, L)
+    back, nb = mean((g == 0) & (dout >= 6) & (dout <= 16), L)
+    gray = cv2.cvtColor(photo, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    hp = np.abs(gray - cv2.GaussianBlur(gray, (0, 0), 1.5))
+    tex_c, _ = mean(cring, hp)
+    tex = cv2.medianBlur(np.clip(hp * 8, 0, 255).astype(np.uint8), 5).astype(np.float32) / 8
+    return L, cloth, nc, back, nb, tex_c, tex, dout
+
+
+def same_tone(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
+    """Where the cloth beside the outline and the backdrop beside it are within BACKDROP_SAME (a white shirt on a
+    white wall): colour can not place the outline there."""
+    _, cloth, nc, back, nb, *_ = _side_means(lab, photo)
+    return (nc > 5) & (nb > 5) & (np.linalg.norm(cloth - back, axis=2) < BACKDROP_SAME)
+
+
+def backdrop_like(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
+    """Px outside the garment (within 12 px of it) whose colour is the backdrop's rather than the cloth's: closer
+    (LAB) to the mean of the not-garment px 6-16 px out than to the mean of the cloth 3-10 px in, or anywhere the two
+    means are within BACKDROP_SAME (a white shirt on a white wall: colour can not tell them apart, so a colour check
+    must not flag it). `fringe` / `uncovered` compare a px with its own neighbourhood and took grey wall, background
+    bokeh and white wall for cloth left out (agents' second most voted check complaint, 2026-12-07: 9129c0de0007,
+    gen0013 R, gen0017 hem, gen0018 R, 69f8da hood, gen0019 neck). Cloth left out is the cloth's colour: it stays.
+    Also backdrop: a px far smoother than the cloth beside it (detail < SMOOTH_RATIO of the cloth's) - out-of-focus
+    bokeh as light as a white sleeve (gen0013 R, 2026-12-08) and flat wall in a corner whose backdrop mean the jeans
+    beside drag dark (gen0017 hem): the whitened cloth keeps its weave and creases, a blurred backdrop has none."""
+    L, cloth, nc, back, nb, tex_c, tex, dout = _side_means(lab, photo)
+    near = (lab == 0) & (dout <= 12)
+    if not near.any():
+        return near
+    d_c = np.linalg.norm(L - cloth, axis=2)
+    d_b = np.linalg.norm(L - back, axis=2)
+    same = np.linalg.norm(cloth - back, axis=2) < BACKDROP_SAME
+    smooth = (tex_c >= SMOOTH_CLOTH) & (tex_c <= SMOOTH_CLOTH_MAX) & (tex < SMOOTH_RATIO * tex_c)
+    return near & (nc > 5) & (((nb > 5) & ((d_b + BACKDROP_NEAR < d_c) | same)) | smooth) | scene_backdrop(lab, photo)
+
+
+FRAME_BAND = 6  # px along the photo's top / sides sampled for the scene's backdrop colour
+FRAME_TOP = 0.6  # share of the height of the sides sampled (lower down: legs, floor, trousers)
+FRAME_SPREAD = 4.0  # dE: the frame samples' median distance to their median above this: no single backdrop
+FRAME_NEAR = 4.0  # dE: a px this close to the scene's backdrop colour is backdrop
+
+
+def frame_backdrop(lab: np.ndarray, photo: np.ndarray):
+    """The scene's backdrop colour (LAB, as _side_means) from the not-garment px along the photo's top and the upper
+    sides, or None when they are not one colour (a busy scene)."""
+    h, w = lab.shape
+    m = np.zeros((h, w), bool)
+    top = int(h * FRAME_TOP)
+    m[:FRAME_BAND] = True
+    m[:top, :FRAME_BAND] = True
+    m[:top, w - FRAME_BAND:] = True
+    m &= lab == 0
+    if m.sum() < 200:
+        return None
+    L = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
+    L[..., 0] *= 100 / 255
+    L[..., 1:] -= 128
+    px = L[m]
+    med = np.median(px, axis=0)
+    if np.median(np.linalg.norm(px - med, axis=1)) > FRAME_SPREAD:
+        return None
+    return med
+
+
+def scene_backdrop(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
+    """Px off the garment (within 12 px) of the scene's backdrop colour (frame_backdrop, within FRAME_NEAR) where the
+    cloth beside is clearly not that colour: the wall seen through a narrow gap between a hanging arm and the body.
+    backdrop_like compares with the not-garment px 6-16 px out, but in a gap narrower than that they are the arm's
+    skin, so the white wall there read as white cloth left out - `uncovered`, `fringe` and `cloth_out` flagged a
+    border sitting on a 220-Sobel edge (gen0032 F/R, agent_feedback 3c160a95e5). A lit cloth strip left out stays:
+    the cloth beside it is lit too, so it is not closer to the wall than to the cloth."""
+    out = np.zeros(lab.shape, bool)
+    bk = frame_backdrop(lab, photo)
+    if bk is None:
+        return out
+    L, cloth, nc, *_, dout = _side_means(lab, photo)
+    near = (lab == 0) & (dout <= 12) & (nc > 5)
+    if not near.any():
+        return out
+    d_f = np.linalg.norm(L - bk, axis=2)
+    d_c = np.linalg.norm(L - cloth, axis=2)
+    apart = np.linalg.norm(cloth - bk, axis=2) >= BACKDROP_SAME
+    return near & apart & (d_f < FRAME_NEAR) & (d_f + BACKDROP_NEAR < d_c)
+
+
+LINK_PX = 3.5  # the strip off the garment's edge a cloth patch left out must reach the garment through
+LINK_SHARE = 0.2  # share of that strip (beside the patch) that must look like cloth (fringe)
+
+
+def linked_uncovered(unc: np.ndarray, fringe: np.ndarray, garment: np.ndarray) -> np.ndarray:
+    """The `uncovered` patches that reach the garment through cloth: of the px 0-LINK_PX off the garment next to a
+    patch, at least LINK_SHARE look like the garment (`fringe`, measured before any wall rule). A light patch of
+    something else behind a dark border - the sheen on jeans under the waistband's shadow - starts 4 px off the
+    shirt as cloth left out would, but nothing cloth-like joins it to the shirt."""
+    if not unc.any():
+        return unc
+    solid = (garment > 0.5).astype(np.uint8)
+    out_d = cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5)
+    link = (out_d > 0) & (out_d <= LINK_PX)
+    n, cc, stats, _ = cv2.connectedComponentsWithStats(unc.astype(np.uint8), connectivity=8)
+    out = np.zeros_like(unc, dtype=bool)
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    h, w = unc.shape
+    for i in range(1, n):
+        x, y, bw, bh = stats[i, :4]
+        x0, y0, x1, y1 = max(0, x - 4), max(0, y - 4), min(w, x + bw + 4), min(h, y + bh + 4)
+        comp = cc[y0:y1, x0:x1] == i
+        ring = (cv2.dilate(comp.astype(np.uint8), k) > 0) & ~comp & link[y0:y1, x0:x1]
+        if not ring.any():
+            continue
+        if (ring & fringe[y0:y1, x0:x1]).sum() >= LINK_SHARE * ring.sum():
+            out[y0:y1, x0:x1] |= comp
+    return out
+
+
 def tinted_edge(lab: np.ndarray, photo: np.ndarray, rounds: int = 6) -> np.ndarray:
     """Garment px peeled off the outline, round by round (up to `rounds` px deep), while bright (V > CLOTH_VAL) and
     saturated (S >= WALL_SAT): a beige wall / skin strip labelled garment. The dark contour line stays (V low)."""
@@ -1113,6 +1812,187 @@ def peel_tinted(lab: np.ndarray, photo: np.ndarray, box=None) -> np.ndarray:
     return out
 
 
+WALL_DE = 4.0      # LAB distance: a px this close to the plain wall just outside is wall seen through a gap
+GAP_ROUNDS = 120   # px a wall gap is followed into the garment (the gap between a hanging arm and the body)
+GAP_DEPTH = 4      # px deep at least: a 1-3 px rim of the outline is the photo's blended edge, not a gap
+GAP_MIN_PX = 30
+GAP_EDGE = 9.0     # LAB Sobel magnitude: a px this edgy is cloth (rib, stitch, drawn edge), never peeled as wall
+
+
+def _lab_grad(photo: np.ndarray) -> np.ndarray:
+    L = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
+    return np.sqrt(sum(cv2.Sobel(L[..., c], cv2.CV_32F, 1, 0) ** 2 + cv2.Sobel(L[..., c], cv2.CV_32F, 0, 1) ** 2
+                       for c in range(3)))
+
+
+DARK_WALL_V = 100    # HSV V: a neutral backdrop this dark (charcoal studio) - the white garment's cloth never is
+DARK_WALL_SAT = 40
+DARK_WALL_DE = 12.0  # LAB distance to the dark wall outside: the white cloth (L* > 60) is far, the wall's own mottling
+#                      and vignetting are not
+
+
+def wall_tone(lab: np.ndarray, photo: np.ndarray, dark: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """(distance of each px's LAB colour to the plain wall nearest it, the wall seeds). Seeds: not-garment px 2-8 px
+    off the outline, neutral (S < 30), light (V > 140), not skin, flat (no edge): a grey / white wall; `dark`: neutral
+    (S < DARK_WALL_SAT) and dark (V < DARK_WALL_V) instead, a charcoal / black backdrop. The reference is the seeds'
+    colour smoothed over ~21 px and carried to every px from its nearest seed (fixed: it never drifts into the
+    cloth)."""
+    h, w = lab.shape
+    g = (lab > 0).astype(np.uint8)
+    dout = cv2.distanceTransform(1 - g, cv2.DIST_L2, 3)
+    hsv = cv2.cvtColor(photo, cv2.COLOR_RGB2HSV)
+    L = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
+    mag = np.sqrt(sum(cv2.Sobel(L[..., c], cv2.CV_32F, 1, 0) ** 2 + cv2.Sobel(L[..., c], cv2.CV_32F, 0, 1) ** 2
+                      for c in range(3)))
+    tone = ((hsv[..., 1] < DARK_WALL_SAT) & (hsv[..., 2] < DARK_WALL_V) if dark
+            else (hsv[..., 1] < 30) & (hsv[..., 2] > 140))
+    seeds = (g == 0) & (dout >= 2) & (dout <= 8) & tone & ~skin(photo) & (mag < 12)
+    de = np.full((h, w), 1e3, np.float32)
+    if seeds.sum() < 20:
+        return de, seeds
+    m = seeds.astype(np.float32)
+    n = cv2.boxFilter(m, -1, (21, 21), normalize=False)
+    ref = np.stack([cv2.boxFilter(L[..., c] * m, -1, (21, 21), normalize=False) for c in range(3)], -1) / np.maximum(
+        n, 1)[..., None]
+    _, idx = cv2.distanceTransformWithLabels((~seeds).astype(np.uint8), cv2.DIST_L2, 3,
+                                             labelType=cv2.DIST_LABEL_PIXEL)
+    ys, xs = np.nonzero(seeds)
+    table = np.zeros((int(idx.max()) + 1, 3), np.float32)
+    table[idx[ys, xs]] = ref[ys, xs]
+    de = np.linalg.norm(L - table[idx], axis=-1)
+    return de, seeds
+
+
+def wall_gaps(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
+    """Garment px that are the plain wall seen through a gap (between a hanging arm / its cuff and the body): peeled
+    from the outline round by round while within WALL_DE of the wall just outside, up to GAP_ROUNDS deep. Kept only
+    where it goes >= GAP_DEPTH px deep and is >= GAP_MIN_PX after a 3 px opening: the blended 1-2 px rim of every
+    outline stays. On the white garment photo a grey wall and white cloth in shade are close, but the cloth's edge
+    stops the peel; the gap has no edge to the wall it is part of."""
+    de, seeds = wall_tone(lab, photo)
+    if not seeds.any():
+        return np.zeros(lab.shape, bool)
+    # the wall is flat; the cloth's rib, stitches and the AI's drawn edge are not: those px stop the peel (the
+    # cloth in shade next to a gap is the wall's tone on the white photo, its edge is not)
+    near = (de < WALL_DE) & (_lab_grad(photo) < GAP_EDGE)
+    g = (lab > 0).astype(np.uint8)
+    rnd = np.zeros(lab.shape, np.int32)
+    k = np.ones((3, 3), np.uint8)
+    cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+    for r in range(1, GAP_ROUNDS + 1):
+        cut = (g > 0) & (cv2.erode(g, cross, borderType=cv2.BORDER_REPLICATE) == 0) & near
+        if not cut.any():
+            break
+        g[cut] = 0
+        rnd[cut] = r
+    tot = rnd > 0
+    if not tot.any():
+        return tot
+    op = cv2.morphologyEx(tot.astype(np.uint8), cv2.MORPH_OPEN, k)
+    n, cc, st, _ = cv2.connectedComponentsWithStats(op, connectivity=8)
+    out = np.zeros(lab.shape, bool)
+    k5 = np.ones((5, 5), np.uint8)
+    for i in range(1, n):
+        mm = cc == i
+        if st[i, 4] < GAP_MIN_PX or rnd[mm].max() < GAP_DEPTH:
+            continue
+        # a gap lies BETWEEN two pieces (an arm / its cuff and the body): the garment round it is two pieces, each
+        # a fair share. A shaded patch on one piece's own outline (a sleeve's far side, a hood's top) is not one.
+        ring = cv2.dilate(mm.astype(np.uint8), k5).astype(bool) & ~tot & (lab > 0)
+        vals, cnt = np.unique(lab[ring], return_counts=True)
+        cnt = np.sort(cnt)[::-1]
+        if len(cnt) >= 2 and cnt[1] >= max(10, 0.15 * cnt.sum()):
+            out |= mm
+    return out
+
+
+def wall_gap_zone(lab: np.ndarray, photo: np.ndarray, reach: int = 12) -> np.ndarray:
+    """Not-garment px of the plain wall's tone (within WALL_DE) with two different pieces within `reach` px: the wall
+    seen through a gap between an arm and the body. Not cloth left out, whatever the colour checks say."""
+    de, seeds = wall_tone(lab, photo)
+    cand = (lab == 0) & (de < WALL_DE)
+    if not seeds.any() or not cand.any():
+        return np.zeros(lab.shape, bool)
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1,) * 2)
+    count = np.zeros(lab.shape, np.uint8)
+    for v in np.unique(lab[lab > 0]):
+        count += cv2.dilate((lab == v).astype(np.uint8), k)
+    return cand & (count >= 2)
+
+
+SHADED_PIECES = ("brimunder",)  # dark by nature: a cap's brim underside lies in its own shadow, no wall
+
+
+def dark_wall_in(lab: np.ndarray, photo: np.ndarray) -> np.ndarray:
+    """Garment px that are a dark neutral backdrop (charcoal / black wall, wall_tone dark): peeled from the outline
+    round by round while dark, neutral and within DARK_WALL_DE of the dark wall just outside, up to GAP_ROUNDS deep;
+    kept where >= GAP_DEPTH px deep and >= GAP_MIN_PX after a 3 px opening (the garment's own 1-3 px dark contour line
+    stays). On the white garment photo no cloth is that dark, so - unlike a light wall's gaps - a strip along one
+    piece's edge counts too (a sleeve that took in 20 px of backdrop, the dark gap between a hanging arm and the
+    body). tinted_edge / wall_gaps only see a light or saturated wall."""
+    de, seeds = wall_tone(lab, photo, dark=True)
+    if seeds.sum() < 20:
+        return np.zeros(lab.shape, bool)
+    hsv = cv2.cvtColor(photo, cv2.COLOR_RGB2HSV)
+    near = (de < DARK_WALL_DE) & (hsv[..., 2] < DARK_WALL_V + 20) & (hsv[..., 1] < DARK_WALL_SAT + 20)
+    g = (lab > 0).astype(np.uint8)
+    rnd = np.zeros(lab.shape, np.int32)
+    cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+    for r in range(1, GAP_ROUNDS + 1):
+        cut = (g > 0) & (cv2.erode(g, cross, borderType=cv2.BORDER_REPLICATE) == 0) & near
+        if not cut.any():
+            break
+        g[cut] = 0
+        rnd[cut] = r
+    tot = rnd > 0
+    if not tot.any():
+        return tot
+    op = cv2.morphologyEx(tot.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, cc, st, _ = cv2.connectedComponentsWithStats(op, connectivity=8)
+    out = np.zeros(lab.shape, bool)
+    for i in range(1, n):
+        mm = cc == i
+        if st[i, 4] >= GAP_MIN_PX and rnd[mm].max() >= GAP_DEPTH:
+            out |= mm
+    # a shaded piece is dark, neutral and next to a dark backdrop: cap01front's brim underside (47k px) was flagged
+    # wall_in 13k px and peeled away a bit more by every labels_apply
+    from fullprint.layers import NAMES
+    shaded = [NAMES.index(n) + 1 for n in SHADED_PIECES if n in NAMES]
+    if shaded:
+        out &= ~np.isin(lab, shaded)
+    return out
+
+
+def peel_dark_wall(lab: np.ndarray, photo: np.ndarray, box=None) -> np.ndarray:
+    cut = dark_wall_in(lab, photo)
+    if box is not None:
+        h, w = lab.shape
+        x0, y0, x1, y1 = box_of(box, w, h)
+        m = np.zeros((h, w), bool)
+        m[y0:y1, x0:x1] = True
+        cut &= m
+    if not cut.any():
+        return lab
+    out = lab.copy()
+    out[cut] = 0
+    return out
+
+
+def peel_wall_gaps(lab: np.ndarray, photo: np.ndarray, box=None) -> np.ndarray:
+    cut = wall_gaps(lab, photo)
+    if box is not None:
+        h, w = lab.shape
+        x0, y0, x1, y1 = box_of(box, w, h)
+        m = np.zeros((h, w), bool)
+        m[y0:y1, x0:x1] = True
+        cut &= m
+    if not cut.any():
+        return lab
+    out = lab.copy()
+    out[cut] = 0
+    return out
+
+
 def snap_outline(lab: np.ndarray, photo: np.ndarray, box=None, band: int = 3, ring: tuple = (4, 12)) -> np.ndarray:
     """The garment's outline put where the photo's colour changes: each px within `band` of the outline goes to the
     side whose local colour it is closer to - the mean of the garment px `ring` px inside vs the not-garment px
@@ -1131,7 +2011,7 @@ def snap_outline(lab: np.ndarray, photo: np.ndarray, box=None, band: int = 3, ri
         if not lo.any():
             break
         lab = _join_nearest(lab, lo)
-    lab = peel_tinted(lab, photo, box)
+    lab = peel_wall_gaps(peel_tinted(lab, photo, box), photo, box)
     g = (lab > 0).astype(np.uint8)
     din = cv2.distanceTransform(g, cv2.DIST_L2, 3)
     dout = cv2.distanceTransform(1 - g, cv2.DIST_L2, 3)
@@ -1183,7 +2063,7 @@ def snap_outline(lab: np.ndarray, photo: np.ndarray, box=None, band: int = 3, ri
     out = _join_nearest(out, grow)
     out = smooth_outline(out, box)
     # smoothing may round a corner back over a wall px
-    return peel_tinted(out, photo, box)
+    return peel_wall_gaps(peel_tinted(out, photo, box), photo, box)
 
 
 def ragged_outline(lab: np.ndarray, sigma: float = OUTLINE_SIGMA) -> np.ndarray:
@@ -1354,7 +2234,8 @@ This picture is a ZOOMED-IN CROP of a larger photo (enlarged {zoom}x): paint eve
 are cut off by the frame, and put the borders exactly on the edges you see - pixel accuracy matters here."""
 
 
-def refine_repaint(client, lab: np.ndarray, photo: np.ndarray, box, keep_outside: bool = True) -> tuple[np.ndarray, dict]:
+def refine_repaint(client, lab: np.ndarray, photo: np.ndarray, box, keep_outside: bool = True,
+                   rules: str = "") -> tuple[np.ndarray, dict]:
     """The image model repaints `box` (with a margin, enlarged to ~1024 px) as a panel map; inside the box the
     map takes its labels (a panel the old map had nowhere near is refused: the model sometimes renames a panel in a
     crop), then the borders are snapped onto the photo. One image call."""
@@ -1366,7 +2247,7 @@ def refine_repaint(client, lab: np.ndarray, photo: np.ndarray, box, keep_outside
     big = Image.fromarray(crop).resize((int(crop.shape[1] * zoom), int(crop.shape[0] * zoom)), Image.LANCZOS)
     t0 = time.perf_counter()
     n = len(getattr(client, "usage", []))
-    painted = client.edit_image(big, TILE_PROMPT.format(zoom=round(zoom, 1)))
+    painted = client.edit_image(big, TILE_PROMPT.format(zoom=round(zoom, 1)) + rules)
     cost = sum((r.get("cost_usd") or 0) for r in getattr(client, "usage", [])[n:])
     p = np.asarray(painted.convert("RGB").resize(big.size, Image.NEAREST))
     new_big = classify(p)
@@ -1428,21 +2309,21 @@ def _remap_to_old(new: np.ndarray, old: np.ndarray) -> np.ndarray:
 
 
 def repaint_borders(client, lab: np.ndarray, photo: np.ndarray, tile: int = 192, max_tiles: int = 24,
-                    band: int = 3, min_shift: float = 6.0) -> tuple[np.ndarray, dict]:
+                    band: int = 3, min_shift: float = 6.0, rules: str = "") -> tuple[np.ndarray, dict]:
     """The image model repaints zoomed tiles along every panel-to-panel border (border_tiles; each enlarged to
     ~1024 px, so a 1 px step on the map is ~5 px to the model); tiles that moved the borders >= `min_shift` px vote
     (merge_tiles), and only pixels within `band` px of a border, inside the garment, change panel. The outline is
     never touched and no panel the old map lacks there can appear. One image call per tile. Defaults from the 5
     gold photos (round 9, offline on the same Codex answers): 14,743 -> 11,671 errors, every photo lower."""
     t0 = time.perf_counter()
-    tiles = repaint_tiles(client, lab, photo, tile, max_tiles)
+    tiles = repaint_tiles(client, lab, photo, tile, max_tiles, rules)
     out = merge_tiles(lab, tiles, band, min_shift)
     return out, {"tiles": len(border_tiles(lab, tile, max_tiles)), "calls": len(tiles),
                  "ms": round((time.perf_counter() - t0) * 1000), "changed_px": int((out != lab).sum())}
 
 
 def repaint_tiles(client, lab: np.ndarray, photo: np.ndarray, tile: int = 192,
-                  max_tiles: int = 24) -> list[tuple[list[int], np.ndarray]]:
+                  max_tiles: int = 24, rules: str = "") -> list[tuple[list[int], np.ndarray]]:
     """(box, the model's panel map of that box, panels named as the old map's) per border tile."""
     k = len(NAMES) + 1
     boxes = border_tiles(lab, tile, max_tiles)
@@ -1453,7 +2334,7 @@ def repaint_tiles(client, lab: np.ndarray, photo: np.ndarray, tile: int = 192,
         zoom = max(1.0, 1024 / max(crop.shape[:2]))
         big = Image.fromarray(crop).resize((int(crop.shape[1] * zoom), int(crop.shape[0] * zoom)), Image.LANCZOS)
         try:
-            painted = client.edit_image(big, TILE_PROMPT.format(zoom=round(zoom, 1)))
+            painted = client.edit_image(big, TILE_PROMPT.format(zoom=round(zoom, 1)) + rules)
         except Exception:  # noqa: BLE001 - one tile failing leaves its borders as they were
             return None
         p = np.asarray(painted.convert("RGB").resize(big.size, Image.NEAREST))

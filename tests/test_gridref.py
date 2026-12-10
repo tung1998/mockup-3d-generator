@@ -66,7 +66,7 @@ def test_fit_local_leaves_out_the_overall_shift_and_keeps_a_bend():
 
 def test_prompt_adds_the_photo_notes_after_the_rules():
     base = gridref.prompt(SPEC, ["F", "L"])
-    assert base == gridref.base_prompt(SPEC, ["F", "L"]) and "About this photo" not in base
+    assert base.startswith(gridref.base_prompt(SPEC, ["F", "L"])) and "About this photo" not in base
     p = gridref.prompt(SPEC, ["F", "L"], "  The left arm hangs at the side.  ")
     assert p.startswith(base) and p.endswith("The left arm hangs at the side.")
     assert gridref.prompt(SPEC, ["F"], "   ") == gridref.prompt(SPEC, ["F"])
@@ -185,3 +185,133 @@ def test_flow_diff_measures_a_shift():
     m[40:160, 40:160] = True
     _flow, st = gridref.flow_diff(base, ref, {"F": m})
     assert abs(st["F"]["shift"][0] - 4) < 1.0 and abs(st["F"]["shift"][1]) < 1.0
+
+
+def test_prompt_follows_the_photo_view():
+    spec = {"kind": "tee", "pieces": {"front": {}, "back": {}, "lsleeve": {}, "rsleeve": {}}}
+    front = gridref.base_prompt(spec, ["F", "L", "R"])
+    back = gridref.base_prompt(spec, ["B", "L", "R"])
+    side = gridref.base_prompt(spec, ["F", "L"], view="side")
+    assert "front piece F" in front and "centre front" in front and "back piece B" not in front
+    assert "back piece B" in back and "centre back" in back and "seen from the back" in back
+    assert "middle of that arm as seen" in side
+    assert gridref.photo_view(["B", "L"]) == "back" and gridref.photo_view(["F", "B"]) == "front"
+
+
+def test_prompt_names_only_the_bands_the_photo_has():
+    spec = {"kind": "hoodie", "pieces": {"front": {}, "lsleeve": {}, "rsleeve": {}, "hood": {}, "pocket": {}}}
+    hoodie = gridref.base_prompt(spec, ["hood", "F", "L", "R", "pocket", "hem", "cuffL", "cuffR"])
+    assert "collar strip C" not in hoodie and "C squares" not in hoodie and "no collar strip" in hoodie
+    assert "BO squares" in hoodie
+    tee = gridref.base_prompt({"kind": "tee", "pieces": {"front": {}}}, ["F", "L", "R", "collar"])
+    assert "collar strip C" in tee and "C squares" in tee and "BO" not in tee
+
+
+def test_layout_facts_name_the_neck_cut_and_the_armpit_row():
+    # the tee template's front piece (print-templates/tee/spec.json)
+    spec = {"kind": "tee", "canvas": [12000, 6000], "pieces": {"front": {"box": [2636, 1880, 3336, 3952], "polygon": [
+        [3453, 2575], [3498, 2993], [3470, 3257], [3414, 3444], [3415, 5012], [4057, 5032], [5191, 5015],
+        [5190, 3423], [5129, 3206], [5108, 2942], [5145, 2570], [4650, 2468], [4642, 2580], [4567, 2737],
+        [4491, 2803], [4322, 2853], [4149, 2822], [4065, 2765], [3972, 2619], [3950, 2468]]}}}
+    fs = gridref.layout_facts(spec, "front")
+    assert any("cuts the top 25% off F42" in f for f in fs)
+    assert any("F30 not at all" in f and "F29 about 50%" in f for f in fs)
+    assert sum("just above row F64..F68" in f for f in fs) == 2
+    assert "Layout facts" in gridref.prompt(spec, ["F", "L", "R", "collar"])
+
+
+def test_hem_out_of_frame_drops_stretch_to_the_hem():
+    # round 20 (gen0020, back view, the frame cuts the body above its hem): the facts still said "the rows above
+    # must stretch to reach the hem" and Codex squeezed the hem row into the picture against the photo notes
+    import numpy as np
+    from fullprint.layers import NAMES
+    spec = {"kind": "tee", "canvas": [12000, 6000], "pieces": {"front": {"box": [2636, 1880, 3336, 3952], "polygon": [
+        [3453, 2575], [3498, 2993], [3470, 3257], [3414, 3444], [3415, 5012], [4057, 5032], [5191, 5015],
+        [5190, 3423], [5129, 3206], [5108, 2942], [5145, 2570], [4650, 2468], [4642, 2580], [4567, 2737],
+        [4491, 2803], [4322, 2853], [4149, 2822], [4065, 2765], [3972, 2619], [3950, 2468]]}}}
+    shown = [f for f in gridref.layout_facts(spec, "front") if "last row" in f]
+    assert shown and "stretch to reach the hem" in shown[0]
+    cut = [f for f in gridref.layout_facts(spec, "front", hem_in_frame=False) if "last row" in f]
+    assert cut and "stretch to reach the hem" not in cut[0] and "run out of the picture" in cut[0]
+    assert "run out of the picture" in gridref.prompt(spec, ["F", "L", "R", "collar"], hem_in_frame=False)
+    lab = np.zeros((200, 100), np.int32)
+    lab[20:200, 20:80] = NAMES.index("F") + 1  # the body runs off the bottom edge
+    assert not gridref.hem_in_frame(lab)
+    lab[180:] = 0
+    lab[170:180, 20:80] = NAMES.index("hem") + 1  # the hem band inside the picture
+    assert gridref.hem_in_frame(lab)
+    lab[170:200, 20:80] = NAMES.index("hem") + 1  # the band's free edge cut by the frame: the hem seam still shows
+    assert gridref.hem_in_frame(lab)
+
+
+def test_sleeve_facts_count_the_rows():
+    spec = {"kind": "tee", "canvas": [12000, 6000], "pieces": {"rsleeve": {"box": [44, 2416, 2552, 3416], "polygon": [
+        [2172, 3204], [1955, 3100], [1742, 3025], [1529, 2978], [1351, 2965], [1114, 2983], [890, 3030], [648, 3115],
+        [470, 3207], [564, 3417], [628, 3662], [2019, 3659], [2051, 3502]]}}}
+    f, w = gridref.sleeve_facts(spec, "rsleeve")
+    assert "2.3 rows" in f and "RS20..RS25 whole" in f and "RS29..RS34 whole" in f
+    assert "shows only half" in w and "squares wide" in w
+
+
+def test_sleeve_facts_name_the_visible_columns():
+    # rounds 18, 20, 21: the image model drew the sleeve's hidden half (RS30/31 where RS32..RS34 show, columns
+    # reversed) - the facts said only "half of that"; now they name the columns of the view's half
+    spec = {"kind": "tee", "canvas": [12000, 6000], "pieces": {"rsleeve": {"box": [44, 2416, 2552, 3416], "polygon": [
+        [2172, 3204], [1955, 3100], [1742, 3025], [1529, 2978], [1351, 2965], [1114, 2983], [890, 3030], [648, 3115],
+        [470, 3207], [564, 3417], [628, 3662], [2019, 3659], [2051, 3502]]}}}
+    assert not any("shows only these columns" in f for f in gridref.sleeve_facts(spec, "rsleeve"))
+    front = [f for f in gridref.facts(spec, ["F", "R"], "front") if "shows only these columns" in f]
+    back = [f for f in gridref.facts(spec, ["B", "R"], "back") if "shows only these columns" in f]
+    print(front, back)
+    assert front and "RS34" in front[0] and "RS29" not in front[0]
+    assert back and "RS29" in back[0] and "RS34" not in back[0]
+
+
+def test_facts_stop_at_the_rib_band():
+    # sweat: the pieces' polygons run on over the cuff / hem band (print-templates/sweat/spec.json); the sleeve and
+    # the body end at the band's top - counting the band as a row made the image model draw one row too many
+    sleeve = {"box": [9400, 2416, 2552, 3416], "band": [9752, 5031, 1837, 320], "polygon": [
+        [9754, 3468], [10150, 4984], [10183, 5350], [11166, 5350], [11192, 5011], [11587, 3468], [11095, 3236],
+        [10709, 3176], [10479, 3188], [10268, 3235], [10009, 3336]]}
+    spec = {"kind": "sweat", "canvas": [12000, 6000], "pieces": {"lsleeve": sleeve}}
+    f = gridref.sleeve_facts(spec, "lsleeve")[0]
+    assert "6.2 rows" in f and "LS84" not in f and "% strip of LS75" in f
+    front = {"box": [2636, 1880, 3336, 3952], "band": [3249, 5032, 2109, 319], "polygon": [
+        [3453, 2575], [3414, 3444], [3415, 5350], [5191, 5350], [5190, 3423], [5145, 2570], [4650, 2468],
+        [4322, 2853], [3950, 2468]]}
+    fs = gridref.layout_facts({"kind": "sweat", "canvas": [12000, 6000], "pieces": {"front": front}}, "front")
+    hem = [x for x in fs if "last row" in x]
+    assert hem and "F123..F129" in hem[0] and "top 50%" in hem[0]
+
+
+def test_photo_anchors_measure_the_collar_and_armpits():
+    import numpy as np
+    from fullprint.gridref import photo_anchors
+    from fullprint.layers import NAMES
+    c = {k: NAMES.index(k) + 1 for k in NAMES}
+    lab = np.zeros((300, 300), np.int32)
+    lab[50:280, 80:220] = c["F"]
+    lab[40:60, 120:180] = c["collar"]
+    lab[50:150, 40:80] = c["R"]
+    lab[50:160, 220:260] = c["L"]
+    a = photo_anchors(lab)
+    assert a["collar_low"][1] == 59
+    assert a["armpitR"][1] == 149 and a["armpitL"][1] == 159
+    assert a["shoulderR"][1] == 50
+    assert "x" in a["sentence"] and "armpit" in a["sentence"]
+
+
+def test_an_arm_hanging_over_the_side_gives_no_armpit():
+    import numpy as np
+    from fullprint.gridref import photo_anchors
+    from fullprint.layers import NAMES
+    c = {k: NAMES.index(k) + 1 for k in NAMES}
+    lab = np.zeros((300, 300), np.int32)
+    lab[50:280, 80:220] = c["F"]
+    lab[40:60, 120:180] = c["collar"]
+    lab[50:270, 40:80] = c["R"]   # hangs along the body almost to the hem
+    lab[50:160, 220:260] = c["L"]
+    a = photo_anchors(lab)
+    assert "armpitR" not in a and a["arm_over_sideR"][1] == 269
+    assert a["armpitL"][1] == 159
+    assert "hidden under the arm" in a["sentence"]

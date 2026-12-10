@@ -105,6 +105,9 @@ def hood_cover(base: str, hood, mask) -> tuple:
         return None, False
     return hood.astype(bool), base == "F"
 
+OCCLUDED_SLEEVES = ("L", "R")  # sleeves whose outline a hand / forearm in front cuts into (printfile.occluded_area)
+
+
 class Service:
     def __init__(self, root: Path, read_roots: list[Path] | None = None, workers: int = 2, cache: int = 8):
         self.root = Path(root)
@@ -1281,6 +1284,11 @@ class Service:
         pixels, t, d, photo, lab = self._pix(template_id)
         g = (lab > 0).astype(np.float32)
         maps = pixels.defect_maps(photo, lab, g, self._skin_refs(t, d, photo), self._lines(d, lab.shape))
+        mine = pixels.person_zone(d, lab)
+        if mine is not None:  # where the person placed a border themselves, its placement is not judged
+            for k_ in pixels.PERSON_KINDS:
+                if k_ in maps:
+                    maps[k_] = maps[k_] & ~mine
         found = pixels.issues(photo, lab, g, int(k), maps=maps)
         return checks.split_summary(found, lab, maps)
 
@@ -1311,7 +1319,8 @@ class Service:
         hid, g["hood"] = hood_cover(b, self._piece_masks(prep).get("hood"), mask)
         if hid is not None:
             g["covered"] = hid if g["covered"] is None else (g["covered"] | hid)
-        if b in printfile.CAP_PIECES:  # fingers over a cap's brim: the rim runs on under them, out of sight
+        if b in printfile.CAP_PIECES + OCCLUDED_SLEEVES:  # fingers over a cap's brim, a hand over a folded arm's
+            # sleeve (gen0027 L, the person's own grid: its hem "17 px off" the hand's edge): the seam runs on under them
             from fullprint.layers import NAMES
             layer = next((x for x in t.layers if x.piece == piece), None)
             try:
@@ -1356,6 +1365,9 @@ class Service:
                                  covered=g.get("covered"), body=printfile._base(piece) in ("F", "B"),
                                  hood=g.get("hood", False), box_wh=g["crop"][2:4], dart=g.get("dart"),
                                  front=printfile._base(piece) == "F")
+        if printfile._base(piece) in checks.RIGID_TOL_PIECES and mask is not None and mask.any():
+            xs = np.nonzero(mask.any(0))[0]  # a cap's stiff piece: the seam judged against its own size
+            out["seam_tol"] = round(checks.RIGID_TOL * float(xs[-1] - xs[0] + 1), 1)
         try:
             out["print"] = self._print_field(template_id, piece, prep)
         except Exception as exc:  # noqa: BLE001 - the lattice numbers still stand
@@ -2346,6 +2358,11 @@ class Service:
         inside = lab > 0
         if not inside.any():
             raise AopError("the map has no garment pixel")
+        if keep is None and not body.get("smoothSeams"):  # the person's editor (labels_apply passes smoothSeams)
+            from fullprint import pixels as _px
+            before = np.asarray(Image.open(d / "labels.png").convert("L"), np.int32) \
+                if (d / "labels.png").is_file() else None
+            _px.mark_person(d, before, lab.astype(np.int32))
         g = (np.asarray(Image.open(d / "garment.png").convert("L").resize((w, h)), np.float32) / 255
              if (d / "garment.png").is_file() else inside.astype(np.float32))
         g = g.copy()

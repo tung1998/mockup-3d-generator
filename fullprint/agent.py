@@ -38,7 +38,9 @@ DEFAULTS = {
               "home": "",             # CODEX_HOME (which sign-in); empty: ~/.codex
               "model": ""},           # its model for every call (empty: the plan's default)
     "grid": {"auto_snap": False,      # grid_auto's snap passes; off: the agent snaps where it sees fit
-             "reference": False},     # step 3: the image model draws the numbered garment once, Claude reads it (opt-in: 2026-12-03 test on b9b8 gave little)
+             "reference": True},      # step 3: the image model draws the numbered garment once, Claude reads it; on by
+                                      # default since 2026-12-07 (off, every app run left the step out - the person:
+                                      # "đều thiếu bước Ảnh lưới tham chiếu"; scores step=reference fails without it)
 }
 
 STEPS = ("white", "split", "grid")
@@ -142,13 +144,18 @@ def status(settings: dict) -> dict:
 # --- the run ------------------------------------------------------------------------------------------------------------
 PROMPT_STEP = """Use the skill fullprint-mockup. Template id: {tid}. Do ONLY step {n} ({name}) - not the steps after it.
 Image provider for the step's job: {provider} (do not use another one). Run it, check it, redo or fix it as the
-skill says, then end with the step's short report: done / redone n times / what you fixed / what is left."""
+skill says, then end with the step's short report: done / redone n times / what you fixed / what is left.
+Anything you were missing (a tool, a check that is wrong, a harness step that undid your edit): agent_feedback."""
 PROMPT_REF = """Use the skill fullprint-grid-reference. Template id: {tid}. Read the photo first (grid_reference_brief),
-write the photo notes, then make the reference picture with grid_reference (provider {provider}), check it and redo
-with corrected notes as the skill says. End with its short report."""
+write the photo notes, then make the reference picture with grid_reference (provider {provider}) ONCE, check it and
+list the labels not to trust as the skill says (never redraw: Codex only draws, Claude fixes). End with its short report."""
 PROMPT_PIECE = """Use the skill fullprint-grid-piece. Template id: {tid}. Piece: {piece}. Only this piece. Do the seams,
 then step 5 (the folds from the reference picture: grid_reference_view, read the labels, grid_labels) - skip it only
-if grid_reference_view says there is no reference. End with its short report line (say how many labels you used)."""
+if grid_reference_view says there is no reference. F / B / L / R end with a decision: bent (grid_labels mode=bend) or
+grid_reference_skip with the reason. A lattice no grid_edit op fixes, or a check that disagrees with what you see:
+agent_feedback (kind grid / check, numbers). Before the report, always grid_check {piece} and print_review
+piece={piece} (round 24 R ended "ok" from scores alone): a blue (squeezed) or magenta spot is a fault even when the
+score passes. End with its short report line (say how many labels you used)."""
 
 
 RULES = REPO / ".claude" / "skills" / "fullprint-edit" / "rules.md"
@@ -266,7 +273,8 @@ def run_claude(settings: dict, prompt: str, model: str, log: Path) -> dict:
     except ValueError:
         data = {"result": out[-2000:]}
     ok = code == 0 and not data.get("is_error")
-    return {"ok": ok, "report": str(data.get("result") or err or "")[-3000:], "cost_usd": data.get("total_cost_usd"),
+    return {"ok": ok, **({"error_type": data["api_error"]} if not ok and data.get("api_error") else {}),
+            "report": str(data.get("result") or err or "")[-3000:], "cost_usd": data.get("total_cost_usd"),
             "turns": data.get("num_turns"), "s": round(time.time() - t0, 1)}
 
 
@@ -286,7 +294,7 @@ class AgentRun:
     def __call__(self, job_id: str) -> dict:
         logs = self.dir / "agent" / job_id
         logs.mkdir(parents=True, exist_ok=True)
-        state = {"status": "running", "job": job_id, "started": time.time(), "steps": []}
+        state = {"status": "running", "passed": False, "job": job_id, "started": time.time(), "steps": []}
         self._save(state)
         try:
             for name in self.steps:
@@ -301,11 +309,19 @@ class AgentRun:
                     item["status"] = "done" if r["ok"] else "failed"
                     self._save(state)
                     if not r["ok"]:
+                        item.update(passed=False, finished=time.time())
+                        if r.get("error_type"):
+                            state["error_type"] = r["error_type"]
                         raise RuntimeError(f"step {name}: {r['report'][:300]}")
                 else:
                     item["pieces"] = {}
                     pieces = self.pieces or self._pieces()
-                    self._reference(item, state)
+                    self._reference(item, state, pieces)
+                    # A missing reference can be worked around, an exhausted runner cannot. Do not launch every
+                    # piece against the same plan limit (round 19: seven more calls, all failed without tools).
+                    if item.get("runner_error") == "usage_limit_reached":
+                        item.update(status="failed", scores=self._scores(("reference", "fit")), finished=time.time())
+                        raise RuntimeError(f"usage_limit_reached: {item.get('reference_report', '')[:300]}")
 
                     def one(p):
                         item["pieces"][p] = {"status": "running"}
@@ -318,9 +334,25 @@ class AgentRun:
                     with ThreadPoolExecutor(max_workers=self.s["agent"]["parallel"]) as pool:
                         results = list(pool.map(one, pieces))
                     item["status"] = "done" if all(r["ok"] for r in results) else "failed"
+                item["scores"] = self._scores(("white",) if name == "white" else ("split",) if name == "split"
+                                              else ("reference", "fit"))
+                if name == "grid":  # a run that ended is not a piece that passes (round 20: R "ok", fit not ok)
+                    failing = (item["scores"].get("fit") or {}).get("failing") or {}
+                    for p, r in item["pieces"].items():
+                        r["passed"] = bool(r.get("ok")) and p not in failing
                 item["finished"] = time.time()
+                if name in ("white", "split"):
+                    verdict = item["scores"][name]
+                    item["passed"] = verdict["ok"]
+                    if not item["passed"]:
+                        item["status"] = "failed"
+                        self._save(state)
+                        raise RuntimeError(f"step {name}: score not passed: {verdict}")
                 self._save(state)
             state["status"] = "done" if all(i["status"] == "done" for i in state["steps"]) else "failed"
+            # a run that ended is not a template that passes: the step scores say whether it does (round 14: every
+            # run "done", F fit 0)
+            state["passed"] = all(s.get("ok") for i in state["steps"] for s in (i.get("scores") or {}).values())
         except Exception as exc:  # noqa: BLE001 - the state reports it
             state.update(status="failed", error=str(exc)[:400])
             raise
@@ -329,21 +361,39 @@ class AgentRun:
             self._save(state)
         return state
 
-    def _reference(self, item: dict, state: dict) -> None:
+    def _scores(self, steps) -> dict:
+        """The steps' scores after the agent's run: {step: {score, ok, failing pieces}} (an error: not ok)."""
+        out = {}
+        for st in steps:
+            try:
+                s = self.svc.step_score(self.tid, st)
+                bad = {k: v.get("score") for k, v in (s.get("pieces") or {}).items()
+                       if isinstance(v, dict) and v.get("ok") is False}
+                out[st] = {"score": s.get("score"), "ok": bool(s.get("ok")), **({"failing": bad} if bad else {})}
+            except Exception as exc:  # noqa: BLE001 - reported, the run still ends
+                out[st] = {"score": None, "ok": False, "error": str(exc)[:200]}
+        return out
+
+    def _reference(self, item: dict, state: dict, pieces=()) -> None:
         """Step 3's reference picture, once per template, before the pieces: a Claude run reads the photo, writes the
         prompt's photo notes and has the image model draw (skill fullprint-grid-reference); each piece's run reads
         the picture. No picture (no white photo, the run failed): the pieces are fitted without it."""
         from fullprint.gridref import REF_FILE
         if (self.dir / REF_FILE).is_file() or not self.s["grid"].get("reference", True):
             return
+        if pieces and not set(pieces) & {"F", "B", "L", "R"}:
+            item["reference"] = "skipped: no body / sleeve piece (a cap)"  # the numbered-garment picture is a shirt's
+            return
         item["reference"] = "running"
         self._save(state)
-        try:  # step A (read the photo, write the notes) and B (draw, check, redo) by Claude, the drawing by Codex
+        try:  # step A (read the photo, write the notes) and B (draw once, check) by Claude, the drawing by Codex
             r = run_agent(self.s, PROMPT_REF.format(tid=self.tid, provider=self.s["image"]["provider"]),
                            self.s["agent"]["model"], self.dir / "agent" / state["job"] / "reference.json")
             item["reference"] = "done" if r["ok"] and (self.dir / REF_FILE).is_file() else \
                 f"failed: {r['report'][:160]}"
             item["reference_report"] = r["report"][-1500:]
+            if not r["ok"] and r.get("error_type"):
+                item["runner_error"] = r["error_type"]
         except Exception as exc:  # noqa: BLE001 - the pieces go on without it
             item["reference"] = f"failed: {exc}"[:200]
         self._save(state)

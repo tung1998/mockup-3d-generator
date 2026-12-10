@@ -59,6 +59,9 @@ def parse_colour(value: str | None) -> np.ndarray:
         raise DesignError(f"color: a hex colour like #1a2b3c, not {value!r}") from None
 
 
+DART_MAP_SMOOTH = 2.0  # map cells (of 128) the shut dart's map is smoothed over
+
+
 def _rgba(img: Image.Image) -> np.ndarray:
     return np.asarray(img.convert("RGBA"), np.float32) / 255
 
@@ -516,7 +519,8 @@ def make_source(prep: Prepared, design: dict, read: ImageReader, ppu: float | No
             src_name = str(_need(design, "image"))
             ready = {layer.piece for layer in t.printable()}
             maps = design.get("maps") or {}
-            key = [src_name, json.dumps(crops, sort_keys=True), json.dumps(design.get("place")), sorted(ready)] + [
+            key = [src_name, json.dumps(crops, sort_keys=True), json.dumps(design.get("place")), sorted(ready),
+                   json.dumps(design.get("darts"), sort_keys=True)] + [
                 np.asarray(maps[p], np.float32) for p in sorted(maps)]
             # the pieces cut once per design / fit: a whole-canvas design is 12000 px wide, one render needs ~1600
             return Source("perPiece", pieces=_memo("printFile", key, lambda: _print_pieces(read, src_name, crops,
@@ -551,7 +555,25 @@ def _print_pieces(read: ImageReader, src_name: str, crops: dict, design: dict, r
             x, y, w, h = (float(v) for v in box)
             W = int(np.clip(w * iw / max(pw_, 1e-6), 256, 1600))
             H = int(np.clip(W * h / max(w, 1e-9) * (ih / iw) * (pw_ / max(ph_, 1e-6)), 64, 2400))
-            mm = cv2.resize(np.asarray(m, np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
+            dart = (design.get("darts") or {}).get(p)
+            if dart:  # a sewn-shut dart: the map is spread out with the dart closed, so the photo's centre seam is
+                # where the notch's two sides meet - not a strip of the notch's print between them, nor a smear
+                # (opened again, every point lies outside the notch: dart_snap's squeeze on top of that crushed a
+                # strip of real print up to ~350 px wide into a dark wedge under the button, cap01front's CR4)
+                from fullprint.printfile import dart_close
+                cw = np.asarray(dart["canvas"], np.float64)
+                d = {k: np.asarray(dart[k], np.float64) for k in ("apex", "a", "b")}
+                m0 = np.asarray(m, np.float64)
+                shut = (dart_close(m0.reshape(-1, 2) * cw, d) / cw).reshape(m0.shape).astype(np.float32)
+                # smoothed while shut (one cloth there, no jump to blur): the fit is linear per mesh triangle, so the
+                # line where the two sides meet ran as a stair of 10-15 px steps, triangle by triangle
+                sig = DART_MAP_SMOOTH * shut.shape[0] / 128
+                shut = cv2.GaussianBlur(shut, (0, 0), sig, borderType=cv2.BORDER_REPLICATE)
+                mm = cv2.resize(shut, (W, H), interpolation=cv2.INTER_CUBIC)
+                flat = dart_close(mm.reshape(-1, 2).astype(np.float64) * cw, d, inverse=True)
+                mm = (flat / cw).astype(np.float32).reshape(mm.shape)
+            else:
+                mm = cv2.resize(np.asarray(m, np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
             mx = ((mm[..., 0] - px_) / pw_ * iw - 0.5).astype(np.float32)
             my = ((mm[..., 1] - py_) / ph_ * ih - 0.5).astype(np.float32)
             src = _limit(img, W * 2.5) if iw > W * 3 else img
