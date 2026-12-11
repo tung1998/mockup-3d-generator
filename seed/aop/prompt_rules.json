@@ -1,0 +1,492 @@
+[
+ {
+  "id": "a2a6a8adc1",
+  "part": "reference",
+  "text": "Do not copy the layout's dashed cut lines or outlines onto the garment, not even along the collar seam or the sleeve edges: only the squares, their numbers and the red centre lines are printed.",
+  "on": true,
+  "note": "b9b8: chép đường đứt xanh. dfe2b0 (2026-12-03): vẫn chép đường đứt xanh/đỏ dọc mép dưới bo cổ.",
+  "source": "gridref_lessons.json",
+  "created": 1796314535.317549,
+  "updated": 1796315064.6743739
+ },
+ {
+  "id": "5b5990553c",
+  "part": "reference",
+  "text": "Every number appears exactly once on the garment; never repeat or invent a number to fill a sleeve.",
+  "on": true,
+  "note": "Tay áo bị lặp số (bản trước khi gửi nguyên mảnh tay). gen002140a4b3: R vẽ RS56 hai lần, RS50 ở hàng RS56, RS76 cạnh RS66.",
+  "source": "gridref_lessons.json",
+  "created": 1796314535.317573,
+  "updated": 1796628766.147006
+ },
+ {
+  "id": "0a4ed9e654",
+  "part": "reference",
+  "text": "Seen from the front or the back the shoulders look shorter: squash the rows between the shoulder seam and the neck, never move the neckline up. The neckline's lowest point must sit exactly where the layout's neck curve bottoms out (the layout facts name the centre square it cuts into); no strip of the shoulder row may show under the collar at the centre.",
+  "on": true,
+  "note": "dfe2: đáy cổ chưa cắt F42, còn dải F29–F31 dưới cổ. cfe0c0de0004, da6bc0de0005, dfe2c0de0006, 9129c0de0007: F42 nguyên ô (lần 2-5). gen0009f7f25e: lần 6. gen0011afc3f2: lần 7. gen001258ec7b (mặt sau): bỏ 'F42' khỏi chữ quy tắc. gen0016032ecf: lần 8. gen00176e4956 (hoodie): lần 9. gen002140a4b3: lần 10. gen0023e6cd6c (hoodie): lần 11, F42 nguyên ô dưới chữ V mũ (template cắt 25%). cfe02355dcb4 (2026-12-07): lần 12, F42 nguyên ô, không còn F29/F31 cạnh cổ. gen0026360e0c (hoodie, 2026-12-08): lần 13, F42 nguyên ô dưới chữ V mũ, thêm số bịa F11 dưới mũ. gen002811567c (áo thun, 2026-12-08): lần 14,",
+  "source": "gridref_lessons.json",
+  "created": 1796314535.317579,
+  "updated": 1796732199.6578932
+ },
+ {
+  "id": "0f533eeedc",
+  "part": "reference",
+  "text": "Keep the columns the width of image 2 relative to the garment: the body shows as many columns across as image 2 (the half columns cut by the side and sleeve seams included) and every row down, none skipped or merged. Square heights may differ: the rows between the neckline and the armpits stretch taller so both land on the lines the layout facts give.",
+  "on": true,
+  "note": "dfe2 lần 1: ô quá to (5 cột), lần 2 bỏ hàng F52–F56. Đổi 2026-12-04: bỏ 'giữ ô đều' vì kéo ngược dòng nách.",
+  "source": "gridref_lessons.json",
+  "created": 1796314535.317583,
+  "updated": 1796347964.292583
+ },
+ {
+  "id": "1f8ccc2a0c",
+  "part": "reference",
+  "text": "A sleeve's red line is the arm's outer line (shoulder top, outside of the elbow, outer wrist). Seen from the front or the back it runs along the arm's outline away from the body, never down the middle of the arm; only when the arm's outer side faces the camera (a side view, an arm turned out) does it run down the middle of the arm as seen.",
+  "on": true,
+  "note": "b9b8: vạch đỏ tay chạy giữa tay thay vì mép ngoài. da6bc0de0005 (Lặp 5): hai tay áo không có vạch đỏ nào. dfe2c0de0006 (Lặp 6): lại không có vạch đỏ trên tay áo (vạch thân vẫn có).",
+  "source": "gridref_lessons.json",
+  "created": 1796314535.317586,
+  "updated": 1796358369.4148989
+ },
+ {
+  "id": "dca2bf0a0c",
+  "part": "reference",
+  "text": "Each sleeve has exactly as many rows of squares from the shoulder top to the hem as in image 2 (a short sleeve: about two rows plus thin cut strips). When the sleeve on the photo is bigger, make its squares bigger; never add a row.",
+  "on": true,
+  "note": "dfe2: tay vẽ 3 hàng, template chỉ 2.3 hàng. gen0009f7f25e (Lặp 9, áo nỉ): vẽ thêm dải LS84..LS86 trên bo tay và bỏ dải vai LS21..24 - do layout facts đếm cả vùng bo tay (polygon tay chạy đè lên band) là một hàng; đã sửa sleeve_facts. gen0011afc3f2 (Lặp 11, áo nỉ): số hàng đúng nhưng hàng tay thấp ~85 px, RS77 thành nguyên hàng thay vì dải 75%; không dùng nhãn tay. gen002087b5c5 (áo thun mặt sau): hai tay vẽ dải 15% dưới (LS41..43, RS40..41) thành nguyên hàng thứ 3. gen002140a4b3 (áo nỉ): hai tay bỏ dải vai 45% (LS21..24/RS21..24), hàng tay trên cao hơn lưới máy ~100 px.",
+  "source": "gridref_lessons.json",
+  "created": 1796314535.317589,
+  "updated": 1796628770.9628868
+ },
+ {
+  "id": "7b52a24d5b",
+  "part": "reference",
+  "text": "Between the neckline and the armpits there are only as many rows as the layout facts say (a T-shirt front: about 1.6 rows, so the armpit is just above F64..F68). Those squares become tall rectangles, up to about twice as tall as wide; never fit extra rows there to keep them square, and never let row F64..F68 start above the armpits.",
+  "on": true,
+  "note": "Codex không vẽ được ô chữ nhật cao, luôn để hàng F64 cao hơn nách: dfe2 (thấp/cao 0.5–1 hàng), da6b Lặp 5 (+20 px), dfe2 Lặp 6 (+120 px), 9129 Lặp 7 (+80–140 px, mốc nách y 588/652). Ép bằng chữ IN HOA làm hỏng cả ảnh. Claude sửa phần này ở bước lưới (lưới máy đặt đúng). gen002140a4b3 (áo nỉ): hàng đều ~95 px, hàng F63 ở y 676–765 trong khi nách y 991 (lẽ ra 55% xuống hàng F63, 2.37 hàng dưới cổ): lệch ~250 px; hàng gấu F123 vẽ nguyên ô (template 50%). gen00229ca004 (áo thun): hàng F64 bắt đầu ~y 642, nách y 710/751: cao hơn nách 70–110 px; F51 viết vào chỗ F52. gen0027fd5c84 (áo thun, tay kho",
+  "source": "gridref_lessons.json",
+  "created": 1796314535.317593,
+  "updated": 1796731231.027624
+ },
+ {
+  "id": "17ba60fc22",
+  "part": "white",
+  "text": "Keep the garment's outline exactly where it is in the photo: do not widen the shoulders, sleeves or body, not even by a few pixels.",
+  "on": true,
+  "note": "Ảnh trắng AI vẽ to hơn áo thật 10–20 px ở vai, tay (ghi chú agent 2026-12-03).",
+  "source": "agent (từ ghi chú lỗi đã gặp)",
+  "created": 1796314655.025357,
+  "updated": 1796314655.025357
+ },
+ {
+  "id": "1cd9430999",
+  "part": "white",
+  "text": "A fold that reflects skin colour stays a white fold: do not turn any part of the garment pink or beige.",
+  "on": true,
+  "note": "Dải hồng ở sườn ảnh trắng dễ bị nhầm là da (rules.md).",
+  "source": "agent (từ ghi chú lỗi đã gặp)",
+  "created": 1796314655.028239,
+  "updated": 1796314655.028239
+ },
+ {
+  "id": "e4ab6f087a",
+  "part": "split",
+  "text": "Paint a hem band, cuff or collar band only where a separate rib band is really sewn on and visible; a hem cut off by the photo's edge is part of the body panel, not a hem band.",
+  "on": true,
+  "note": "dfe2: AI tô thêm bo gấu không có thật (gấu ngoài khung ảnh), phải gộp vào F.",
+  "source": "agent (từ ghi chú lỗi đã gặp)",
+  "created": 1796314655.030046,
+  "updated": 1796314655.030046
+ },
+ {
+  "id": "60c03330d6",
+  "part": "split",
+  "text": "Fabric in shadow is still garment: the dark side of the shirt next to an arm, under the armpit and along the sides is painted in its panel's colour, never black.",
+  "on": true,
+  "note": "dfe2: dải sườn tối cạnh cánh tay bị để ngoài áo.",
+  "source": "agent (từ ghi chú lỗi đã gặp)",
+  "created": 1796314655.03183,
+  "updated": 1796314655.03183
+ },
+ {
+  "id": "e838a15c1e",
+  "part": "split",
+  "text": "The collar band runs on behind the neck up to its two tips: paint the thin back-neck rim seen past the neck as collar too.",
+  "on": true,
+  "note": "dfe2: góc cổ cong ra sau gáy bị bỏ sót.",
+  "source": "agent (từ ghi chú lỗi đã gặp)",
+  "created": 1796314655.0338318,
+  "updated": 1796314655.0338318
+ },
+ {
+  "id": "755650702b",
+  "part": "split",
+  "text": "Put each border on the stitch line itself, not on the shadow or fold beside it: the collar border on the collar's top-stitching, the armhole border on the armhole stitches.",
+  "on": true,
+  "note": "paint.png lệch tới ~8 px so với đường chỉ; cổ hay bị kéo vào bóng cổ trong.",
+  "source": "agent (từ ghi chú lỗi đã gặp)",
+  "created": 1796314655.03601,
+  "updated": 1796314655.03601
+ },
+ {
+  "id": "5872467382",
+  "part": "split",
+  "text": "Something worn over the garment (a necklace, a strap) is black only where it covers the cloth; the panel continues on both sides of it.",
+  "on": true,
+  "note": "dfe2: dây chuyền cắt mảnh F/cổ.",
+  "source": "agent (từ ghi chú lỗi đã gặp)",
+  "created": 1796314655.0381398,
+  "updated": 1796314655.0381398
+ },
+ {
+  "id": "441e6bfc19",
+  "part": "seamlines",
+  "text": "Draw the seam lines on the garment's seams only: never along the outline where the garment meets skin, hair or the background, and never on the inner shadow of the neckline.",
+  "on": true,
+  "note": "Guide phải bỏ nét sát viền áo ≤ 4 px (sườn, mép cổ).",
+  "source": "agent (từ ghi chú lỗi đã gặp)",
+  "created": 1796314655.039978,
+  "updated": 1796314655.039978
+ },
+ {
+  "id": "931aafd754",
+  "part": "seamlines",
+  "text": "Keep the photo pixel for pixel in place: same size, nothing shifted or redrawn under the red lines.",
+  "on": true,
+  "note": "Ảnh trả về lệch ~1 px, phải dùng DIS flow để kéo về.",
+  "source": "agent (từ ghi chú lỗi đã gặp)",
+  "created": 1796314655.041874,
+  "updated": 1796314655.041874
+ },
+ {
+  "id": "0526e61888",
+  "part": "split",
+  "text": "Hair falling over a shoulder is black only where the strands are; the cloth seen between and under the strands is still painted in its panel's colour, right up to each strand.",
+  "on": true,
+  "note": "9129c0de0001 (Lặp 1, 2026-12-04): vải giữa các lọn tóc trên vai trái bị để ngoài (62 px chưa có mảnh). gen00106911a7 (Lặp 10, hoodie, tóc dài phủ vai phải): cả mảng vai ~1.4k px phía trên/giữa tóc bị để ngoài; sửa bằng labels_edit match màu.",
+  "source": "agent",
+  "created": 1796348859.766878,
+  "updated": 1796612435.2254689
+ },
+ {
+  "id": "5d871a8704",
+  "part": "reference",
+  "text": "A front or back view shows only HALF of each sleeve's width (from its red line to the underarm seam); the other half is round the far side of the arm, out of sight. So only about half of the sleeve's columns appear, each square as big as the body's squares beside it. Never shrink the squares to squeeze the whole sleeve width into the visible half.",
+  "on": true,
+  "note": "9129c0de0001 (Lặp 1): tay ô nhỏ, 4 hàng. b9b8c0de0002 (Lặp 2, 2026-12-04): sau quy tắc \"cùng cỡ ô\" vẫn vẽ ô nửa cỡ, nhồi đủ cột, lặp RS56/RS58 - Codex cố nhét cả bề ngang mảnh tay. da6bc0de0005 (Lặp 5): ô đúng cỡ nhưng tay trái vẽ LS22..LS24 (LS24 nằm sau vạch đỏ, lẽ ra khuất).",
+  "source": "agent",
+  "created": 1796349237.770987,
+  "updated": 1796355407.910788
+ },
+ {
+  "id": "cf5fd09d9d",
+  "part": "white",
+  "text": "Only the garment's pixels change. The face, chin, neck, hands, hair, trousers and background stay exactly as in the photo, as sharp as they were: never blur, smear or repaint them, also where the photo's edge cuts them.",
+  "on": true,
+  "note": "b9b8c0de0002 (Lặp 2, 2026-12-04): cằm ở mép trên ảnh trắng bị nhoè thành vệt dọc.",
+  "source": "agent",
+  "created": 1796349325.380039,
+  "updated": 1796349325.380039
+ },
+ {
+  "id": "83b7d898ef",
+  "part": "split",
+  "text": "The wall seen through a gap between a hanging arm (or its cuff) and the body is background: leave it unpainted, even where it is as grey as the cloth in shade beside it.",
+  "on": true,
+  "note": "69f8c0de0003 (hoodie, arms hanging): the gap between each cuff and the hem rib (~80 x 15 px of wall) was painted cuff / hem. Code now peels it too (pixels.wall_gaps).",
+  "source": "agent",
+  "created": 1796352631.90114,
+  "updated": 1796352631.90114
+ },
+ {
+  "id": "1085fb7e15",
+  "part": "reference",
+  "text": "Only when the garment is a hoodie (it has a hood): it has no collar strip, so never draw C (collar) squares; the hood's H squares meet the front piece F at the hood's V, and that V is the neckline that cuts F42's top. A garment with a rib collar keeps its C squares.",
+  "on": true,
+  "note": "69f8c0de0003: Codex drew a 'C' square at the hood's V and left F42 whole below it (the template cuts its top 25%). cfe0c0de0004: rule was sent to a sweatshirt too, reworded to apply only to hoodies.",
+  "source": "agent",
+  "created": 1796352633.517045,
+  "updated": 1796354194.477132
+ },
+ {
+  "id": "78ead9fcd5",
+  "part": "reference",
+  "text": "On a drop-shoulder garment with the arms hanging, the armhole seam meets the body's side well below the shoulder; the row count from the neckline to that point is the layout facts' number, not one or two rows less.",
+  "on": true,
+  "note": "69f8c0de0003: rows F27..F129 drawn evenly ~80 px apart, so the armpit landed between F51 and F63 instead of just above F75 (2.43 rows below the neck).",
+  "source": "agent",
+  "created": 1796352635.554261,
+  "updated": 1796352635.554261
+ },
+ {
+  "id": "03f3a25313",
+  "part": "split",
+  "text": "Paint the whole collar rib in its own colour: the band all round the neck opening, from the neckline's edge down to the stitch line where it is sewn to the body, from one tip to the other. Never paint just a short piece of it and the rest as the body.",
+  "on": true,
+  "note": "da6bc0de0005 (Lặp 5, áo thun, 2026-12-04): AI tô cổ chỉ 121 px (một mẩu bên phải), phần còn lại tô F. Code giờ nối dài theo đường chỉ (seamlines.extend_bands) nhưng chỉ khi có mẩu cổ.",
+  "source": "agent",
+  "created": 1796355402.6609669,
+  "updated": 1796355402.6609669
+ },
+ {
+  "id": "dfd6541496",
+  "part": "reference",
+  "text": "The body's red centre line follows the middle of the torso as posed (the centre front on a front view, the centre back on a back view): from the neckline's lowest point to the middle of the hem as seen on the photo, slanting with the body when the torso is turned; never a straight vertical line by default.",
+  "on": true,
+  "note": "da6bc0de0005 (Lặp 5): thân hơi xoay sang phải ảnh, Codex vẽ vạch giữa thẳng đứng x≈300 tới gấu, trong khi giữa gấu (khoá quần) ở x≈325. gen001258ec7b (Lặp 12, mặt sau): sửa chữ cho cả mặt sau (trước nói 'centre front', 'above the trousers' fly').",
+  "source": "agent",
+  "created": 1796355404.678512,
+  "updated": 1796613983.741111
+ },
+ {
+  "id": "426abf55b2",
+  "part": "reference",
+  "text": "The bottom rows of the body keep the layout's numbers in order across: where the hem curves, tucks or a hand covers it, hidden squares are simply not seen; never write a number twice or skip back to an earlier number. The body ends at the last row the layout facts name, cut by the hem seam; never draw a further row of the body below it (the hem rib's BO squares come next).",
+  "on": true,
+  "note": "9129c0de0007 (Lặp 7): lặp F125/F128 ở hàng gấu. gen0009f7f25e (Lặp 9, áo nỉ): quy tắc cũ nêu 'F135 to F141' nên Codex vẽ thêm cả hàng F135..F141 dưới gấu (template nỉ hết ở hàng F123..F129 cắt 50%), mọi hàng thân thấp đi tới 90 px. Đã bỏ số hàng khỏi quy tắc; layout facts giờ nêu hàng cuối của thân. gen00176e4956 (hoodie, cẳng tay vắt ngang eo): hàng ngay trên cẳng tay vẽ lặp F92/F93 (lẽ ra F104/F105). gen0035841e32 (áo nỉ, 2026-12-08, hai tay chống hông): giữa hàng F111..F117 và hàng cuối F124..F130 vẽ thêm một hàng bịa giữa hai bàn tay \"F112 F125 F126 F117\" (y ~1230), F112/F117/F125/F126 xuấ",
+  "source": "agent",
+  "created": 1796367269.029901,
+  "updated": 1796740772.21413
+ },
+ {
+  "id": "0c419c6437",
+  "part": "reference",
+  "text": "Every row of the body and of each sleeve shows its squares in order with no gap in the numbers: between two visible neighbours (e.g. F75 and F77, or LS22 and LS24) the square in between is always drawn; never drop numbers from the middle of a row, and never put the two ends of a sleeve row (its first and last squares) side by side.",
+  "on": true,
+  "note": "gen0011afc3f2 (Lặp 11, áo nỉ nhìn trước): Codex bỏ F76 và F101 giữa hàng thân. gen001258ec7b (Lặp 12, áo thun mặt sau): tay trái vẽ LS21 cạnh LS25, LS30 cạnh LS34 (hai đầu hàng tay đặt sát nhau, bỏ LS22..24); thân vẽ 7 cột (B51..B57 gần nguyên) trong khi template chỉ 5 cột + 2 mảnh, ô hẹp hơn ~30%. Không dùng nhãn nào. gen002140a4b3: tay trái LS56 cạnh LS58 (bỏ LS57). gen002811567c (2026-12-08): tay trái LS29 cạnh LS31 (bỏ LS30), hàng trên LS20, LS21, LS2? (số mờ cạnh vạch). gen0035841e32 (áo nỉ, 2026-12-08, chống hông): tay trái lại LS29 cạnh LS31 (bỏ LS30) và LS56 cạnh LS58 (bỏ LS57).",
+  "source": "agent",
+  "created": 1796613243.475136,
+  "updated": 1796740775.3138402
+ },
+ {
+  "id": "4a13fcadf0",
+  "part": "reference",
+  "text": "On a bent arm (forearm across the body) the sleeve's rows run along the arm and turn round the elbow with it: keep every row's numbers in the layout's order from the shoulder to the cuff, the same rows on the forearm as on the upper arm continued; never jump to a later row's number (e.g. RS60 beside RS38) or write one twice.",
+  "on": true,
+  "note": "gen0014c8be54 (arms crossed): RS60 between RS38 and RS41, RS49 twice, RS48 under RS47, RS69 after RS59.",
+  "source": "agent",
+  "created": 1796616645.776619,
+  "updated": 1796616645.776619
+ },
+ {
+  "id": "d30e3815e5",
+  "part": "reference",
+  "text": "The sleeve squares right beside its red line are the ones the line runs through or touches in image 2; the visible half starts at the red line and goes towards the underarm seam column by column, never skipping the columns next to the line.",
+  "on": true,
+  "note": "gen0014c8be54: LS29, LS30 drawn right against the red line (LS31, LS32 missing), RS30 missing between RS29 and RS31. gen0016032ecf (tay trái buông): LS30 sát vạch (thiếu LS31/32), LS39|LS41 (thiếu LS40), LS48|LS50 (thiếu LS49), LS50 lặp ở hàng LS56 (lẽ ra LS58/LS59); bỏ dải vai LS21..24. gen00176e4956: RS30 lại thiếu giữa RS29 và RS31; RS68 lặp hai lần trên cẳng tay. gen0035841e32 (áo nỉ chống hông, 2026-12-08): dải vai tay trái LS21, LS22 với LS22 sát vạch đỏ, thiếu LS23.",
+  "source": "agent",
+  "created": 1796616647.340228,
+  "updated": 1796740777.562218
+ },
+ {
+  "id": "9ad438e970",
+  "part": "reference",
+  "text": "On a raised arm (the upper arm held out sideways, the hand at the head) the sleeve's rows still run along the arm from the shoulder seam out to the elbow and back along the forearm to the cuff; the red line runs along the arm's upper (outer) outline, never straight down across the arm as seen, and the rows never stack top to bottom across a horizontal arm.",
+  "on": true,
+  "note": "gen0016032ecf (sweatshirt, person's right arm raised, hand behind head): Codex drew the red line vertical through the middle of the upper arm, rows stacked downward across it, numbers out of order (RS67 beside RS58, RS70 beside RS60, RS79 beside RS77). Whole R unusable.",
+  "source": "agent",
+  "created": 1796618625.304685,
+  "updated": 1796618625.304685
+ },
+ {
+  "id": "51310fc700",
+  "part": "reference",
+  "text": "The collar's C squares go only on the narrow rib band itself; the body's cut squares beside the neck (the partial ones the layout facts name in the shoulder row) are still drawn right up to the rib, never covered or replaced by the collar.",
+  "on": true,
+  "note": "gen0016032ecf (sweatshirt front): C1..C4 drawn where F29 / F31 should show (layout facts: F29 ~50%, F31 ~40%); both missing, and F42 drawn whole under the collar instead of losing its top 15%.",
+  "source": "agent",
+  "created": 1796618627.0966709,
+  "updated": 1796618627.0966709
+ },
+ {
+  "id": "fa9444fa6b",
+  "part": "reference",
+  "text": "Draw the red centre line on every body piece and every sleeve piece that shows, unbroken from end to end; a picture without the red lines is wrong. On a sleeve it marks the edge of the visible half: the column right beside it (the one the line runs through in image 2) sits on the arm's outer outline.",
+  "on": true,
+  "note": "gen00176e4956 (hoodie, front, forearm across waist): no red line on F, L or R; R showed RS21..23 (the far half) at the outer edge instead of RS23..25; L showed LS21/LS22 with no LS23 column at the outer edge. Also seen earlier on da6b, dfe2 (sleeves without red line). gen0047909403 (hoodie back, 2026-12-10): LS red line stops at about y 600 (upper arm only).",
+  "source": "agent",
+  "created": 1796619550.031759,
+  "updated": 1796879555.566731
+ },
+ {
+  "id": "354a230b14",
+  "part": "reference",
+  "text": "On a back view (and on a front view) the two sleeves show mirrored halves of their layout pieces: on each arm the column the red line runs through in image 2 (e.g. RS23, LS23) sits on the arm's outer outline and the columns go from there towards the underarm seam; never draw the same half (e.g. LS20..LS22 and RS20..RS22) on both arms.",
+  "on": true,
+  "note": "gen0018c30474 (hoodie, back): both sleeves drew columns 20..22; LS20 on the red line. gen002087b5c5 (tee, back): R order reversed (RS23 by the body, RS21 at the red line). gen002140a4b3 (sweat, front): both arms drew the 29..31 half. gen00229ca004 (tee, front). gen0023e6cd6c (hoodie, front, layout facts naming LS23 on the red line): L reversed again, LS20/LS29/LS38 at the red line, LS23/LS32/LS41 by the body. gen003253717f (tee, front, 2026-12-08): L reversed again (LS23 LS22 LS21 LS20 from the body to the red line), R right.",
+  "source": "agent",
+  "created": 1796620762.956407,
+  "updated": 1796736526.594688
+ },
+ {
+  "id": "f3694062a8",
+  "part": "reference",
+  "text": "Each rib (hem, each cuff) shows exactly the BO squares of its own strip in image 2, in order and all of them (the hem rib BO1..BO7 when the layout has 7); never drop the last one or put a lone, out-of-order BO number on a cuff.",
+  "on": true,
+  "note": "gen0018c30474: hem rib drawn BO1..BO6 (layout BO1..BO7), cuffs only BO1 / BO6.",
+  "source": "agent",
+  "created": 1796620764.7725508,
+  "updated": 1796620764.7725508
+ },
+ {
+  "id": "ad658dc9db",
+  "part": "reference",
+  "text": "When the photo's bottom edge cuts the body before the hem (no hem rib in the photo), the body's rows simply run off the bottom of the photo at the same square size: never squeeze or end the rows so that the layout's last body row sits inside the photo.",
+  "on": true,
+  "note": "gen002087b5c5 (back view, hem out of frame): Codex drew the last row B123..B129 inside the photo at its bottom edge despite the photo note; the layout fact \"rows above must stretch to reach the hem\" pulls the other way.",
+  "source": "agent",
+  "created": 1796627723.669239,
+  "updated": 1796627723.669239
+ },
+ {
+  "id": "32bf31fa19",
+  "part": "reference",
+  "text": "Where a forearm or hand crosses the body, the row whose top shows just above the arm continues behind it; the row seen below the arm is the next row (or a later one when the arm hides more than one row), never the same row's numbers again. Never let one row's numbers appear both above and below the arm.",
+  "on": true,
+  "note": "gen00229ca004 (2026-12-07, forearm across the belly): row F87..F93 peeks above the forearm (F92, F93 cut) and is drawn again whole below it.",
+  "source": "agent",
+  "created": 1796629991.390353,
+  "updated": 1796629991.390353
+ },
+ {
+  "id": "a39edddd35",
+  "part": "reference",
+  "text": "Each sleeve shows every one of its rows from the shoulder to the cuff, in order (e.g. RS23..RS25, then RS32..RS34, then RS41..RS43); never skip a whole row of a sleeve, even when the sleeve looks short on the photo - make the squares shorter instead.",
+  "on": true,
+  "note": "gen0023e6cd6c (hoodie, front, arms hanging): the right sleeve went RS23..RS25 straight to RS41..RS43. Row RS32..RS34 was missing, so every lower row sat one row too high.",
+  "source": "agent",
+  "created": 1796631271.229405,
+  "updated": 1796631274.451023
+ },
+ {
+  "id": "131c2bfc79",
+  "part": "reference",
+  "text": "A sleeve's top row under the shoulder seam is only the thin cut strip the layout facts give (e.g. a 45% strip): draw it as a thin strip, so the first whole row starts just below the shoulder seam; never draw that strip as a full-height row that pushes every row of the sleeve down.",
+  "on": true,
+  "note": "cfe02355dcb4 (2026-12-07, áo nỉ nhìn trước, tay buông): cả hai tay vẽ dải vai RS21..24 / LS21..23 thành hàng nguyên ~100 px, mọi hàng tay lệch xuống 70-90 px; nhãn L/R bỏ. gen0047909403 (hoodie mặt sau, 2026-12-10): dải vai 15% RS13/14, LS14/15 vẽ cao ~55 px, hàng RS20/LS23 thấp hơn lưới máy ~55-80 px. gen0057a1c81e (áo nỉ mặt sau, 2026-12-10): dải 45% LS23/24, RS21..23 vẽ thành hàng nguyên, hàng tay trên thấp ~60-70 px, LS24 viết hai lần. gen0059a75e75 (hoodie mặt sau, 2026-12-11): dải 15% LS14/15, RS13/14 lại vẽ cao ~60-80 px, dải gấu tay 75% LS77..79 / RS75..77 vẽ nguyên hàng.",
+  "source": "agent",
+  "created": 1796648885.033161,
+  "updated": 1796930636.1398132
+ },
+ {
+  "id": "04245404c9",
+  "part": "split",
+  "text": "Hands resting on the garment (hands on the hips, fingers over the hem) are not garment: leave every finger black right to its tip, nails included; paint only the cloth seen around and between the fingers.",
+  "on": true,
+  "note": "gen0024ea381e (2026-12-08, tay chống hông): AI tô F lên cả 8 đầu ngón tay / móng (~4.4k px); cắt tay bằng labels_edit polygon.",
+  "source": "agent",
+  "created": 1796726962.002827,
+  "updated": 1796726962.002827
+ },
+ {
+  "id": "5b1a21d362",
+  "part": "reference",
+  "text": "A patch pocket (kangaroo pocket) keeps exactly its place, size and outline from image 1: its P squares fill only that pocket, and the body's F squares run on behind it in order; never move the pocket's top edge or draw body rows over the real pocket.",
+  "on": true,
+  "note": "gen0026360e0c (hoodie, front): Codex drew the pocket top ~115 px lower than on the photo (y ~985 vs ~870) and put rows F111..F130 on the real pocket.",
+  "source": "agent",
+  "created": 1796729482.518686,
+  "updated": 1796729482.518686
+ },
+ {
+  "id": "50c1686ae8",
+  "part": "reference",
+  "text": "On a raised arm whose hand is at the head, the sleeve's shoulder strip and first rows sit at the shoulder seam beside the body, and the cuff end (last rows) sits at the hand; never start the rows at the hand and end them at the elbow.",
+  "on": true,
+  "note": "gen0026360e0c: right arm raised, hand behind the neck; Codex put RS14/RS15 (shoulder strip) next to the cuff at the hand and RS78/RS79 at the elbow, and wrote RS69 twice in place of the RS59 row.",
+  "source": "agent",
+  "created": 1796729484.9508579,
+  "updated": 1796729484.9508579
+ },
+ {
+  "id": "aa5e750ea3",
+  "part": "reference",
+  "text": "A sleeve's last row at the hem is only the thin cut strip the layout facts give (e.g. a 15% strip of RS38..RS43): draw it as a thin strip just above the sleeve's hem, never as a full-height row; together with the thin top strip, the sleeve's whole rows fill the rest.",
+  "on": true,
+  "note": "gen0027fd5c84 (tee, arms folded, 2026-12-08): both sleeves drew the 15% top strip (RS14/15, LS13/14) and the 15% hem strip (RS41..43, LS40/41) as rows half to full height, so the sleeve looked 4 rows tall and RS23/RS32 rows sat ~15-50 px off the template.",
+  "source": "agent",
+  "created": 1796731221.8044522,
+  "updated": 1796731221.8044522
+ },
+ {
+  "id": "046e0a731c",
+  "part": "reference",
+  "text": "The body's red centre line runs through the middle of its centre column (the column it crosses in image 2, e.g. F42, F54, F66 on a front), never along the border between two columns; the columns either side keep their widths, so the half columns cut by the side seams stay half columns on both sides.",
+  "on": true,
+  "note": "gen002811567c (2026-12-08, tee front, hands on hips): red line on the F41/F42, F53/F54... border, whole body half a column to the right (F63 nearly whole at the left side seam, F69 cut); F42 also drawn whole under the collar again.",
+  "source": "agent",
+  "created": 1796732194.221709,
+  "updated": 1796732194.221709
+ },
+ {
+  "id": "c2f70b4926",
+  "part": "reference",
+  "text": "Where long hair (or anything) covers a shoulder, the sleeve's top rows and the body's shoulder squares go on behind it: the first sleeve row seen below the hair is whichever row lies there, not the thin top strip; never skip a sleeve row or write a number again to fill the part below the cover.",
+  "on": true,
+  "note": "gen0031a3bbb3 (3/4 front, hair over the person's left shoulder): LS drew the top strip LS21/LS22 right under the hair, skipped the whole LS29..LS32 row, wrote LS33 twice and dropped LS40.",
+  "source": "agent",
+  "created": 1796735576.179042,
+  "updated": 1796735576.179042
+ },
+ {
+  "id": "0c99eebe89",
+  "part": "reference",
+  "text": "Never mirror a sleeve's numbers: on the photo each row keeps image 2's left-to-right order (e.g. RS21 left of RS22 left of RS23), whatever the view; only which half of the row shows changes. On a back view the right sleeve (image's right) therefore has its red-line column (RS23, RS32...) on the arm's outer edge at the image's right, and the numbers fall towards the body.",
+  "on": true,
+  "note": "gen003319e67d (sweat, back view, arms hanging): RS rows drawn mirrored (RS23 RS22 RS21 left to right, RS32 next to the body, red line on the outer edge beside RS21/RS29); same as gen0020. LS was right.",
+  "source": "agent",
+  "created": 1796738541.993511,
+  "updated": 1796738541.993511
+ },
+ {
+  "id": "a60bc9f33b",
+  "part": "reference",
+  "text": "The body's last row above the hem rib is only the cut strip the layout facts give (e.g. its top 50%): draw it as a short strip right above the hem rib, never as a full-height row; the rows above it stretch to fill the rest.",
+  "on": true,
+  "note": "gen0034526408 (sweat, front): F123..F129 drawn as a whole row (~60 px like the others) above the hem rib, where the layout leaves only its top 50%. gen0057a1c81e (sweat back, 2026-12-10): B123..B130 drawn whole again, B128 written twice (no B129). gen0059a75e75 (hoodie back, 2026-12-11): B123..B129 drawn whole (~85 px) again, layout leaves 55%.",
+  "source": "agent",
+  "created": 1796739627.916228,
+  "updated": 1796930637.5953841
+ },
+ {
+  "id": "2bb34289e8",
+  "part": "reference",
+  "text": "The collar rib band carries the C squares with their numbers written on it (C1, C2... as in image 2), small enough to fit the band; never leave the collar as a plain coloured band without numbers.",
+  "on": true,
+  "note": "gen00432ed121 (2026-12-10): collar drawn as a plain pink rib, no C numbers.",
+  "source": "agent",
+  "created": 1796877069.682323,
+  "updated": 1796877069.682323
+ },
+ {
+  "id": "72ac43159c",
+  "part": "reference",
+  "text": "Each cuff shows the same half of its BO strip as its sleeve shows: the BO square under the sleeve's red line in image 2 sits at the cuff's outer edge (on the arm's outer line) and the next BO squares go towards the body; never draw the other half of the cuff strip.",
+  "on": true,
+  "note": "gen0047909403 (hoodie back view, arms hanging): left sleeve showed LS23..LS25 correctly but its cuff got BO2, BO3 (the hidden half) instead of BO4..BO6.",
+  "source": "agent",
+  "created": 1796879550.763907,
+  "updated": 1796879550.763907
+ },
+ {
+  "id": "e3f4cea2c7",
+  "part": "reference",
+  "text": "The border between the body's squares and a sleeve's squares is the sleeve's own outline on image 1 (where the arm lies against or over the body's side): never widen the body into the sleeve or narrow the sleeve; the body's edge columns stay the cut half columns of image 2.",
+  "on": true,
+  "note": "gen0057a1c81e (back view, arms hanging close): Codex drew B ~30 px wider on the left and ~50 px on the right, the sleeves squeezed narrower and their columns shifted about one column (RS49 where RS50 should be).",
+  "source": "agent",
+  "created": 1796885397.326466,
+  "updated": 1796885397.326466
+ },
+ {
+  "id": "0dd71d9573",
+  "part": "reference",
+  "text": "On a back view a hood hanging down the back keeps exactly its outline and its lowest point from image 1: never shorten or lift the hood; the body's squares go on behind it in order, and only the squares beside and below the real hood show (no number written twice or skipped next to the hood).",
+  "on": true,
+  "note": "gen0059a75e75 (hoodie, back view, 2026-12-11): hood point drawn ~30 px higher than the photo's (y ~675 vs 707); beside the hood B40 written twice, B42 / B44 missing.",
+  "source": "agent",
+  "created": 1796930631.2683918,
+  "updated": 1796930631.2683918
+ }
+]

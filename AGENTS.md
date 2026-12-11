@@ -1,6 +1,6 @@
 # AGENTS
 
-Đọc trước: `docs/ghi-chu-agent.md` (kiến thức, quyết định của người dùng, những hướng đã thử). Hướng dẫn chi tiết: `docs/README.md`.
+Cài trên máy mới: `SETUP.md` (`scripts/setup.sh`). Đọc trước: `docs/ghi-chu-agent.md` (kiến thức, quyết định của người dùng, những hướng đã thử). Hướng dẫn chi tiết: `docs/README.md`.
 
 - Package `fullprint` (Python 3.11+). Tests: `pytest -q` (opt-in diag: `AOP_GOLD_EVAL=1 pytest -q -s tests/test_zz_diag.py`).
 - Server: `fullprint serve --port 8090 --root jobs/aop --read-root docs/samples`.

@@ -6,11 +6,12 @@ Tách ra từ `mockup-generate` (trước đây là `mockgen/aop`). Package: `fu
 
 ## Cài trên máy mới
 
+Cho AI cài: bảo nó đọc **[SETUP.md](SETUP.md)** và làm theo (có lệnh kiểm tra từng bước).
+
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh          # uv (tự tải Python 3.11)
 git clone git@github.com:tung1998/mockup-generate-fullprint.git && cd mockup-generate-fullprint
-uv venv && uv pip install -e '.[dev]'
-.venv/bin/fullprint serve --port 8090 --root jobs/aop
+scripts/setup.sh          # uv + .venv + dữ liệu khởi tạo (seed/aop: template in, quy tắc prompt) + pytest
+.venv/bin/fullprint serve --port 8090 --root jobs/aop --read-root docs/samples --reload
 ```
 
 Mở **http://127.0.0.1:8090/app#/setup** (nút ⚙ Cài đặt) và chọn:
@@ -35,7 +36,7 @@ Key lưu ở `jobs/aop/secrets.json` (quyền 600), không gửi lại trình du
 `OPENAI_API_KEY`, `GEMINI_API_KEY`, `FAL_KEY`, `OPENROUTER_API_KEY`, `AZURE_OPENAI_ENDPOINT` + `AZURE_OPENAI_API_KEY`,
 `OPENAI_COMPAT_BASE_URL` (+ `OPENAI_COMPAT_API_KEY`), `ANTHROPIC_API_KEY`.
 
-Template in (`jobs/aop/print-templates/`) nhập từ PSD: `.venv/bin/fullprint print-template <file.psd> --root jobs/aop`.
+Template in (`jobs/aop/print-templates/`) có sẵn từ `seed/aop`; nhập lại từ PSD: `.venv/bin/fullprint print-template <file.psd> --root jobs/aop`.
 
 ## Chạy
 
