@@ -1,6 +1,6 @@
 ---
 name: fullprint-grid-piece
-description: Fit the print template onto ONE piece of a fullprint mockup (step 3, "ghép template"): machine fit, check, fix the grid with snap / move / affine / smooth until the template's seam sits on the piece's edge. One run per piece; input template_id + piece (F, B, L, R, collar, hem, cuffL, cuffR, hood, pocket).
+description: Fit the print template onto ONE piece of a fullprint mockup (step 3, "ghép template"): machine fit, check, fix the grid with snap / move / affine / smooth until the template's seam sits on the piece's edge AND the squares keep the garment's 3D form (columns narrowing toward the sides, shoulder rows squeezed). One run per piece; input template_id + piece (F, B, L, R, collar, hem, cuffL, cuffR, hood, pocket).
 ---
 
 # Fit one piece's print grid
@@ -10,6 +10,25 @@ Read `../fullprint-edit/rules.md` first: the person's decisions and known pitfal
 Tools (MCP server `fullprint`, http://127.0.0.1:8090): `grid_auto`, `grid_check`, `grid_edit`, `grid_undo`,
 `grid_reset`, `grid_reference_view`, `grid_labels`, `print_review`, `scores`. No AI, 0đ, each call 1-3 s. You read the pictures; the code only measures and
 moves nodes. Every save publishes the template, so the app and renders use it at once.
+
+## The goal is the form, not only the edge (the person, 2026-12-10)
+
+The seam on the edge is half of it. The person's own grids (gen0040 / 0043 / 0049 / 0035 F) show what a right fit
+looks like on a front / back view, and the agents' grids (snap until the seam lies on the edge, squares spread evenly)
+were wrong even at score 100:
+- **Columns narrow toward both sides**: the torso is a cylinder, the cloth turns away from the camera at the sides.
+  Side cells are ~0.3-0.7 of the middle ones' width (gen0040 F: 25 px in the middle, 5-10 px at the sides). Sleeves
+  too narrow toward both of their visible edges.
+- **Shoulder rows squeezed**: a front view sees the shoulders' top from above; the 3-4 rows on the shoulders are thin
+  (8, 8, 13, 19 px against 23 below), the rows under the neck are NOT stretched to meet the collar.
+- **Body rows even** from below the shoulders to the hem, rows level and straight (not bowed), columns straight.
+- **The seam need not hug the silhouette everywhere**: at the sides the cloth turns out of sight, so the side seam
+  may sit on or just behind the visible edge; do not drag interior squares to make the seam touch a bump of the
+  outline.
+The machine fit now does the columns (`printfile.BODY_CYL`) and the shoulders (`_level_runs`). `grid_check` reports
+`col_form` (side / middle cell width, F / B): > 0.85 = printed flat, the piece is not ok. An edit that makes the
+squares even again (snap pulling whole columns, `spread` with a negative amount, `affine` on all) is wrong even if
+the seam numbers improve: `grid_undo`.
 
 ## What the picture shows (`grid_check` / every edit returns it)
 
@@ -40,13 +59,24 @@ corner - under a hand, below a hood; find it as print_review's blue spot n=1), m
    machine fit at a corner or edge (round 20 R: 47 px, score 91, not ok): `grid_auto` the sleeve, then `{op: smooth}`
    / `{op: cover}` on the block round each spot, keep it only if `ok` turns true and nothing else got worse, else
    `grid_reset` and report `not ok` with the spots - never end `ok` on a piece whose `ok` is false.
-1. `grid_auto` template_id piece: the machine's fit (15 x 19 lattice, bands 24 x 4). Read the picture and numbers.
+1. Bodies (F, B): like the sleeves, first `grid_reset` and read `scores` step=fit + `print_review`: the machine fit
+   has the form (columns narrowing to the sides, `col_form` < 0.85). When it is `ok`, stop there (no saved grid).
+   A saved grid only for what the machine gets wrong, and it must keep `col_form` < 0.85 and the squeezed shoulder
+   rows - compare `col_form` before and after every edit.
+   The machine fit failing on the shoulder rows (`shoulder_wing`: a gull wing round the collar, or `neck_pull`: the
+   rows under the neck bowed up): run `grid_auto` next, before any edit - it tries the shoulder laid partly by row
+   (SHOULDER_ALTS 0.15 / 0.3 / 0.5) and keeps the best (gen0058 F, round 58: wing 0.088 unsaved, 0.036 after
+   grid_auto, score 77 -> 94; the agent never ran it). Never snap / move the shoulder rows to fix a wing.
+   `grid_auto` template_id piece: the machine's fit (15 x 19 lattice, bands 24 x 4). Read the picture and numbers.
    Then pull the seam onto the edge in passes, far to near: `grid_edit` `[{op: snap, max_px: 130}]`, then 40, then
    20 - after each, keep it only if `seam_to_edge_px.median` dropped and `folds` / `coverage` did not get worse and
    the picture looks right; else `grid_undo`. (On b9b86f833b35 F this took the seam from 11.8 to 2.2 px.)
 2. Seams done when `ok` and the picture agrees (green on red all round, except where something covers the piece,
    squares not twisted): go to step 5 (always, when there is a reference picture), then the report.
 3. Otherwise fix the worst problem first, one or two ops per call, and look after each call:
+   - Squares too even across a body (`col_form` > 0.85, a grid saved before the cylinder fit): `grid_reset` first;
+     only if a saved grid must stay, `{op: spread, axis: cols, amount: 0.3-0.5}` on the rows below the armpits, then
+     check the seam and `col_form` again.
    - A side off by <= 30 px: `{op: snap, cols: [..], rows: [..], max_px: 30}` on the block of nodes along that side
      (e.g. the bottom: rows [rows-3, rows]). Snap moves the seam onto the nearest edge and bends the inside
      smoothly.
@@ -95,6 +125,14 @@ corner - under a hand, below a hood; find it as print_review's blue spot n=1), m
      `tried_score`, your saved grid and the old labels are back - never redo grid_auto / your edits; skip with
      that score as the reason (round 31 F redid its grid after each bend, 19 turns).
    - A hoodie's front with a good reference (the person, 2026-12-08: the reference hides the neckline inside the hood, its rows lie level under the hood's edge, while the machine pins the neck on that edge - `hood_neck` > 1.3): bend with `keep_trend=true` so the reference's overall shift is taken too. Do not skip a reference only because "the bend took only the overall shift" - that shift is the correction; compare `hood_neck` / `neck_pull` before and after, and keep the better.
+   - The `hood` piece has no fit yet (the person has not decided how a hood prints): `grid_check` measures it against
+     its box (`target: box`), so a hood that is not a box scores 0 whatever you do. Run `grid_auto` once, `grid_check`
+     and `print_review` once, then report not ok with the numbers; no snap / bend / labels tries (round 59: 12 turns,
+     nothing changed). Vote the existing agent_feedback row (kind grid) instead of a new one.
+   - A hoodie seen from the back: the hood hangs over B and hides its neckline. The hood's edge is an OCCLUSION, never
+     a seam (the person, 2026-12-11): never snap / move / bend B's top onto the hood's V edge. The machine fit leaves
+     that edge free (`printfile.HOOD_BACK_FREE`, the neckline lies hidden under the hood): `grid_reset` B and keep the
+     machine fit; if it still fails (round 59: hem corners fanned, `row_even`), report not ok with the numbers.
    - `row_even` > 1.3 (a body's rows much taller in one half than the other: the machine pinned an armpit far off,
      arms hanging close to the body; round 30 B 1.45, ~140 px rows to the armpits, ~80 px below): the piece is NOT ok
      even at score 99 - the reference's evenly spaced rows are the correction. Bend (try `keep_trend=true` too) and

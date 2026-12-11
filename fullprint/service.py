@@ -77,6 +77,15 @@ def checks_mod():
     return checks
 
 
+
+def _flatter(old: dict, new: dict) -> bool:
+    """A body edit that makes the print flatter (col_form up past the limit, or more than 0.03 over what it was)."""
+    a = (old.get("col_form") or {}).get("ratio")
+    b = (new.get("col_form") or {}).get("ratio")
+    from fullprint import checks
+    return a is not None and b is not None and b > max(a + 0.03, 0) and b > checks.COL_FORM_FAIL - 0.15
+
+
 class AopError(Exception):
     def __init__(self, message: str, status: int = 422):
         super().__init__(message)
@@ -987,7 +996,7 @@ class Service:
             vs = printfile.visible_span(layer.piece, layer, t.layers)
             m = draw._memo("fit", [kind, layer.piece, json.dumps(getattr(layer.mesh, "rest", None)), json.dumps(crops[layer.piece]),
                                    json.dumps(spec["pieces"], sort_keys=True), vs, printfile.HARMONIC, 4,
-                                   json.dumps(bend)],
+                                   json.dumps(bend), printfile.SHOULDER_BY_ROW, printfile.BODY_CYL, printfile.HOOD_BACK_FREE, printfile.ARMPIT_LOW],
                            lambda layer=layer, bend=bend: printfile.fit_maps(
                                spec, [layer], crops, labs(), {layer.piece: bend} if bend else None,
                                context=t.layers).get(layer.piece, False))
@@ -1755,7 +1764,10 @@ class Service:
         from fullprint import checks
         if snap is None:
             snap = self.settings()["grid"]["auto_snap"]
-        dc, dr = printfile.BAND_GRID if printfile._base(piece) in printfile.BAND_PIECES else (15, 19)
+        # a body's lattice is the machine's own 30 x 38: col_form reads the side cells and the rows from it (a 15 x 19
+        # lattice left 7 rows and one cell a side - Kiểm duyệt 2026-12-11c)
+        dc, dr = printfile.BAND_GRID if printfile._base(piece) in printfile.BAND_PIECES else \
+            ((30, 38) if printfile._base(piece) in ("F", "B") else (15, 19))
         cols, rows = int(cols or dc), int(rows or dr)  # the standard lattice unless asked
         g = self.print_grid(template_id, piece, cols, rows)
         gc, mask, seam, _, _ = self._grid_ctx(template_id, piece)
@@ -1764,7 +1776,10 @@ class Service:
         vis = printfile.visible_span(piece, next((x for x in t.layers if x.piece == piece), None), t.layers)
         pts = np.asarray(g["auto"], float)
         front = printfile._base(piece) == "F"
-        best = checks.grid_check(pts, g["cols"], g["rows"], mask, seam, vis, dart=dart, body=front, front=front)
+        # a back is a body too (row_even, col_form, neck_pull...): judged as one here, the lattice kept is the one
+        # scores will judge (Kiểm duyệt 2026-12-11: B and the snap / cover passes were checked as a plain piece)
+        body = printfile._base(piece) in ("F", "B")
+        best = checks.grid_check(pts, g["cols"], g["rows"], mask, seam, vis, dart=dart, body=body, front=front)
         alt = None
         if front and printfile.ARMHOLE_BY_ROW:
             # the shoulder laid partly by row too: a gull wing round the collar (shoulder_wing) against the rows under
@@ -1784,10 +1799,10 @@ class Service:
         for m in self.SNAP_PASSES if snap else ():
             new, _ = checks.grid_ops(pts, g["cols"], g["rows"], [{"op": "snap", "max_px": m}], mask, seam, vis,
                                      dart=dart)
-            c = checks.grid_check(new, g["cols"], g["rows"], mask, seam, vis, dart=dart)
+            c = checks.grid_check(new, g["cols"], g["rows"], mask, seam, vis, dart=dart, body=body, front=front)
             med, old = c["seam_to_edge_px"]["median"], best["seam_to_edge_px"]["median"]
             kept = med is not None and old is not None and med < old - 0.3 and c["folds"] <= best["folds"] \
-                and c["coverage"] >= best["coverage"] - 0.002
+                and c["coverage"] >= best["coverage"] - 0.002 and not _flatter(best, c)
             passes.append({"max_px": m, "median_px": med, "kept": bool(kept)})
             if kept:
                 pts, best = new, c
@@ -1797,8 +1812,8 @@ class Service:
             # columns' nodes over the bare px, kept only if nothing folds more
             ends = [{"op": "cover", "cols": [0, 5]}, {"op": "cover", "cols": [g["cols"] - 5, g["cols"]]}]
             new, rep = checks.grid_ops(pts, g["cols"], g["rows"], ends, mask, seam, vis, dart=dart)
-            c = checks.grid_check(new, g["cols"], g["rows"], mask, seam, vis, dart=dart)
-            if c["folds"] <= best["folds"] and c["uncovered_px"] < best["uncovered_px"]:
+            c = checks.grid_check(new, g["cols"], g["rows"], mask, seam, vis, dart=dart, body=body, front=front)
+            if c["folds"] <= best["folds"] and c["uncovered_px"] < best["uncovered_px"] and not _flatter(best, c):
                 pts, best, cover = new, c, rep
         before = checks.score_grid(self.grid_check(template_id, piece))["score"]  # what renders now
         self._grid_save(template_id, piece, cols, rows, pts, f"ghép tự động {piece}")

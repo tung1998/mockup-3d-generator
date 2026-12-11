@@ -1624,6 +1624,26 @@ def _body_landmarks_photo(xy: np.ndarray, labels, own: int, tl: np.ndarray, lt: 
     # which neck end is which: the one nearer each shoulder tip
     if np.hypot(*(xy[out["neckL"]] - xy[out["shoulderL"]])) > np.hypot(*(xy[out["neckR"]] - xy[out["shoulderL"]])):
         out["neckL"], out["neckR"] = out["neckR"], out["neckL"]
+    if ARMPIT_LOW:
+        # an arm hanging close along the side touches the body down to the hem: the sleeve run then ends by the hem
+        # corner, and when the neck scale reads long (a hood's V) the length cut never fires - the armpit sat 50 px
+        # over the hem corner and the template's whole side below the armpit fanned into it (gen0059 B, rows r20-r35).
+        # An armpit that low: placed along the side by the template's shoulder-armpit / shoulder-hem share
+        top = min(xy[out["neckL"], 1], xy[out["neckR"], 1])
+        for side in ("L", "R"):
+            if side in hidden:
+                continue
+            tip, ap, bt = out["shoulder" + side], out["armpit" + side], out["bot" + side]
+            if xy[ap, 1] - top <= ARMPIT_LOW * (xy[bt, 1] - top):
+                continue
+            sp = min((_span(n, tip, bt), _span(n, bt, tip)[::-1]),
+                     key=lambda q: (out["neckL"] in q) + (out["neckR"] in q) + 1e-6 * len(q))
+            sh, tap, tb = lt["shoulder" + side], lt["armpit" + side], lt["bot" + side]
+            t_a = min(_arclen(tl[_span(m, sh, tap)]), _arclen(tl[_span(m, tap, sh)]))
+            t_s = t_a + min(_arclen(tl[_span(m, tap, tb)]), _arclen(tl[_span(m, tb, tap)]))
+            a = np.r_[0, np.cumsum(np.hypot(*np.diff(xy[sp], axis=0).T))]
+            j = int(np.searchsorted(a, a[-1] * t_a / max(t_s, 1e-9)))
+            out["armpit" + side] = int(sp[min(max(j, 1), len(sp) - 2)])
     # covered by a piece in front (a pocket): those boundary vertices stay free
     front = [code(k) for k in ("pocket",)]
     out["_covered"] = np.array([sum(d.get(c, 0) for c in front) > 0.3 for d in near]) | hid_free
@@ -1645,10 +1665,13 @@ def _body_landmarks_photo(xy: np.ndarray, labels, own: int, tl: np.ndarray, lt: 
     nids = _span(n, s_neck, (s_neck + k_neck - 1) % n)
     hc, cc = code("hood"), code("collar")
     out["_hoodneck"] = bool(sum(near[i].get(hc, 0) for i in nids) > sum(near[i].get(cc, 0) for i in nids))
+    out["_hoodnear"] = np.array([d.get(hc, 0) > 0.3 for d in near])
     return out
 
 
+ARMPIT_LOW = 0.7  # an armpit lower than this share of neck-to-hem: placed by the template's side share instead
 ARMHOLE_RUN_MAX = 1.4  # a sleeve run up to this x the neck-scaled armhole length ends at the armpit
+HOOD_BACK_FREE = True  # a back's edge along a hood lying over it: free (covered), not pinned as the neckline
 HIDDEN_ARMHOLE_MIRROR = True  # one armhole hidden whole (hair): its landmarks mirrored from the seen side, left free
 FRAMED_BY_WIDTH = True  # a side the frame cuts: its seen share of the template's side by the armpit-to-armpit scale
 FRAMED_PARTIAL = True  # a side the frame cuts lays only its seen share of the template's side (lost in a refactor)
@@ -1683,6 +1706,89 @@ def _arm_beside(P: np.ndarray, cx: float, labels, codes, d: int = ARM_BESIDE_PX)
     return out
 
 
+BODY_CYL = 1.04  # the torso a cylinder seen front / back on: its half width over the silhouette's (None: flat).
+# The person's own step-3 grids (2026-12-10, gen0040 / 0043 / 0049 / 0035 F) keep the columns widest at the middle and
+# narrowing toward both sides (side / middle cell width 0.29-0.66), where the machine's flat fit spread them evenly
+# (1.03-1.15): the cloth turns away from the camera there. The inside is solved with weights from the torso unwrapped
+# round that cylinder; the seams stay pinned by the photo's own lengths, on the edge. 1.04: 0.52-0.77, fit scores of
+# 65 F / B as before (29 ok vs 30: 3 at the shoulder_wing / warp_spot line, 2 more pass); 1.1: 0.64-0.85.
+# Tried, worse: the hem / neck runs laid by their unwrapped length (hem corners stretched > 4x, cfe0 F 100 -> 86);
+# the whole fit (seams too) on the unwrapped photo (13k px unprinted, 30 ok -> 6); the shoulders unwrapped over a
+# lying cylinder for their weights (10 lost: shoulder_wing / neck checks; _level_runs already squeezes them)
+CYL_SMOOTH = 0.12  # the silhouette's per-row centre / half width smoothed over this share of the piece's height
+CYL_UMAX = 0.985  # asin carried on as a line past this |u| (the cylinder's very edge would stretch without end)
+CYL_RAMP = (1.0, 1.5)  # the unwrap fades in between these shares of the way from the neck's bottom (0) to the armpits
+# (1): started at the neck it winged the shoulder rows up (shoulder_wing 24-40 px)
+
+
+def _form_photo(photo: np.ndarray, outline: np.ndarray, marks: dict) -> np.ndarray:
+    """The photo points the body's inside weights are taken on: unwrapped round the torso's cylinder (BODY_CYL),
+    ramped in from the armpits down. No armpit below the neck (landmarks out of order, a torso cut by the frame):
+    nothing to ramp from, the points as they are - unwrapping the shoulders too winged the rows round the neck."""
+    if not BODY_CYL:
+        return photo
+    y_nk = (float(marks["neckL"][1]) + float(marks["neckR"][1])) / 2
+    y_ap = (float(marks["armpitL"][1]) + float(marks["armpitR"][1])) / 2
+    if y_ap <= y_nk + 4:
+        return photo
+    return _cyl_unwrap(photo, outline, BODY_CYL, ramp=(y_nk + CYL_RAMP[0] * (y_ap - y_nk),
+                                                       y_nk + CYL_RAMP[1] * (y_ap - y_nk)))
+
+
+def _cyl_unwrap(P: np.ndarray, outline: np.ndarray, k: float, ramp: tuple[float, float] | None = None) -> np.ndarray:
+    """Photo points with x unwrapped round an upright cylinder: per row the silhouette's centre c and half width w
+    (from the piece's `outline`, smoothed), x' = c + k w asin((x - c) / (k w)). Lengths near the sides count for
+    more, so a fit laid by length on x' foreshortens the template's sides in the photo, as cloth turning away does."""
+    from scipy.ndimage import median_filter, uniform_filter1d
+    P = np.asarray(P, np.float64)
+    O = np.asarray(outline, np.float64)
+    y0, y1 = float(O[:, 1].min()), float(O[:, 1].max())
+    ys = np.arange(np.floor(y0), np.ceil(y1) + 1)
+    lo = np.full(len(ys), np.nan)
+    hi = np.full(len(ys), np.nan)
+    # the outline's crossings of each row (edges, not just its vertices: a long straight side has few)
+    A, B = O, np.roll(O, -1, axis=0)
+    for i, y in enumerate(ys):
+        s = (A[:, 1] - y) * (B[:, 1] - y) <= 0
+        dy = B[s, 1] - A[s, 1]
+        t = np.where(np.abs(dy) > 1e-9, (y - A[s, 1]) / np.where(np.abs(dy) > 1e-9, dy, 1), 0.5)
+        xs = A[s, 0] + t * (B[s, 0] - A[s, 0])
+        if len(xs):
+            lo[i], hi[i] = xs.min(), xs.max()
+    ok = ~np.isnan(lo)
+    if ok.sum() < 4:
+        return P.copy()
+    lo = np.interp(ys, ys[ok], lo[ok])
+    hi = np.interp(ys, ys[ok], hi[ok])
+    win = max(3, int(CYL_SMOOTH * len(ys)) | 1)
+    # a hand on a hip, a notch: the median first, then a mean so the centre / width change smoothly down the body
+    c = uniform_filter1d(median_filter((lo + hi) / 2, win, mode="nearest"), win, mode="nearest")
+    w = uniform_filter1d(median_filter((hi - lo) / 2, win, mode="nearest"), win, mode="nearest")
+    cy = np.interp(P[:, 1], ys, c)
+    a = k * np.maximum(np.interp(P[:, 1], ys, w), 1.0)
+    out = P.copy()
+    x2 = cy + a * _asin_lin((P[:, 0] - cy) / a)
+    if ramp is not None:
+        # none of it at the neck / shoulders (their rows are laid by _level_runs: unwrapped there too the shoulder rows
+        # winged up round the neck), all of it from the armpits down
+        y0, y1 = ramp
+        f = np.clip((P[:, 1] - y0) / max(y1 - y0, 1.0), 0.0, 1.0)
+        x2 = P[:, 0] + (f * f * (3 - 2 * f)) * (x2 - P[:, 0])
+    out[:, 0] = x2
+    return out
+
+
+def _asin_lin(u: np.ndarray, umax: float | None = None) -> np.ndarray:
+    """asin(u), carried on as a straight line (its slope at ±umax) past ±umax: a point beyond the smoothed silhouette
+    (a hem flaring out, a hand on the hip) keeps its own place instead of all of them clamped onto one (they were:
+    13k px of a front left unprinted)."""
+    umax = CYL_UMAX if umax is None else umax
+    u = np.asarray(u, np.float64)
+    au = np.abs(u)
+    slope = 1.0 / np.sqrt(1 - umax * umax)
+    return np.sign(u) * np.where(au <= umax, np.arcsin(np.minimum(au, umax)), np.arcsin(umax) + (au - umax) * slope)
+
+
 def body_harmonic_fit(polygon, box, mesh, piece: str, labels) -> np.ndarray | None:
     """A body piece's harmonic fit: its photo boundary cut at the landmarks (neck ends, shoulder tips, armpits, hem
     corners), each run laid on the template's same run by length, covered stretches (far off a straight run's
@@ -1715,6 +1821,13 @@ def body_harmonic_fit(polygon, box, mesh, piece: str, labels) -> np.ndarray | No
     lp.pop("_hem", None)
     hoodneck = HOOD_NECK_FREE and _base(piece) == "F" and lp.pop("_hoodneck", False)
     lp.pop("_hoodneck", None)
+    hoodnear = lp.pop("_hoodnear", np.zeros(n, bool))
+    if HOOD_BACK_FREE and _base(piece) == "B":
+        # a back under a hood hanging down it: the edge along the hood is the hood's own edge lying over the back, not
+        # a seam - the neckline (and the shoulders' inner part) is under it. Pinned as the neckline, the template's
+        # shoulders were pulled up into the hood's V tips (the person, 2026-12-11: "mũ che đi chứ có phải đường may
+        # đâu"; gen0059 B 0). Free, placed by the smooth map through the seen seams
+        covered = covered | hoodnear
     covered = covered | framed
     N = m
     if not cyc(BODY_ORDER, lt):
@@ -1729,6 +1842,9 @@ def body_harmonic_fit(polygon, box, mesh, piece: str, labels) -> np.ndarray | No
         lp = {k: n - 1 - v for k, v in lp.items()}
         if not cyc(BODY_ORDER, lp):
             return None  # the photo's landmarks out of order: unsure
+    # the torso's form (the person's grids, BODY_CYL): the seams stay pinned by the photo's own lengths (on the edge),
+    # the inside's weights come from the torso unwrapped round a cylinder - the columns narrow toward the sides
+    wphoto = _form_photo(photo, xy, {k: xy[lp[k]] for k in ("neckL", "neckR", "armpitL", "armpitR")})
     hood_ws = (wscale or scale) if hoodneck else None
     if hoodneck and not hood_ws:
         hoodneck = False
@@ -1862,7 +1978,7 @@ def body_harmonic_fit(polygon, box, mesh, piece: str, labels) -> np.ndarray | No
             val[rest] = f(photo[rest])
             fixed = np.r_[fixed, rest]
         def tut(v, fx):
-            return _tutte(tris, v, fx) if BODY_WEIGHTS == "uniform" else _tutte_w(tris, v, fx, photo, BODY_WEIGHTS)
+            return _tutte(tris, v, fx) if BODY_WEIGHTS == "uniform" else _tutte_w(tris, v, fx, wphoto, BODY_WEIGHTS)
         out = tut(val, fixed)
         if rows is not None:
             # the rows from the neck's bottom down to the armpits run parallel to the chest's (_straight_rows): those

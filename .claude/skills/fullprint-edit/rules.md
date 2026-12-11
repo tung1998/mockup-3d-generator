@@ -81,6 +81,14 @@ Every skill of this repo that edits a mockup follows them; `docs/ghi-chu-agent.m
 
 ## Step 3 (grid) pitfalls
 
+- **The form, not only the edge** (the person, 2026-12-10, from their own grids gen0040 / 0043 / 0049 / 0035 F:
+  "quan trọng là hình khối"). Pulling the seam onto the piece's cut line is not the goal by itself. A front / back
+  body is a cylinder: columns narrow toward both sides (side cells 0.3-0.7 of the middle ones), the 3-4 shoulder rows
+  squeezed thin, the body's rows even, level and straight; the side seam may sit on or just behind the silhouette.
+  Sleeves narrow toward both visible edges too. `col_form` (grid_check, F / B) > 0.85 = printed flat, not ok. The
+  machine fit has this form (`printfile.BODY_CYL`); saved grids from before 2026-12-10 are flat (ratio 0.98-1.38):
+  `grid_reset` them, never snap / spread / affine the squares back to even.
+
 - After a new split, drop the old bend labels (`print_bend.json`) and read the reference labels again.
 - The body's armpit landmark is the end of F's run along the sleeve, not a length from the collar.
 - A saved grid can be far off (b9b8 F collar 60-80 px): look at `grid_check` before trusting it.
@@ -94,6 +102,7 @@ Every skill of this repo that edits a mockup follows them; `docs/ghi-chu-agent.m
   sector passes (gen0015: the neckline's bottom 8 px below the collar, F scored 100). Fix it with `grid_edit snap`
   on the nodes round `worst_at`, then look at the neck with `print_review` box.
 - `neck_pull` in grid_check (F / B) = the rows just under the neckline's bottom bowed up in the middle more than the
+- A hoodie's back under its hood (the person, 2026-12-11: "mũ che đi chứ có phải đường may đâu"): the hood hanging down B is an occlusion; its V edge is never B's neckline. Never snap / move / bend B's top onto it. The machine fit leaves that edge free (`printfile.HOOD_BACK_FREE`); keep it (`grid_reset` a saved B).
 - A hoodie's front under its hood (the person, 2026-12-08): the neckline is INSIDE the hood, out of sight; the hood's edge is no seam. Never snap / move the template's neckline onto the hood's edge. `hood_neck` in grid_check (F) = the neck's width (to the armpits') against the template's; > 1.3 = drawn out to the hood's edge, the piece fails. The seam next to the hood is not measured (`sides.top` there is no error). The machine fit still pins the neck on the hood's edge: record it with agent_feedback kind=grid rather than dragging the neck by hand. When the reference draws it right (neck hidden, rows level under the hood's edge), `grid_labels mode=bend keep_trend=true` takes the reference's placement, the hood's edge free.
   chest's rows (F42 tall, pulled up to the collar); share > 0.03 of the body's width fails the piece. The person: a
   front view's shoulders turn away from the camera, so the rows ABOVE the neck's bottom (F27-F33, the tops of F28 /

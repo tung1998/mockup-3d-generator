@@ -521,6 +521,9 @@ def row_even(points, cols: int, rows: int, mask: np.ndarray) -> dict | None:
     h, w = mask.shape
     G = np.asarray(points, np.float64).reshape(rows + 1, cols + 1, 2)
     mid = cols // 2
+    from fullprint import printfile
+    th = np.maximum(np.diff(printfile.grid_st(cols, rows)[::cols + 1, 1]), 1e-9)  # a saved grid's own row heights
+    th = th / th.mean()
     hs = []
     for c in range(max(0, mid - 2), min(cols, mid + 2) + 1):
         P = G[:, c]
@@ -531,7 +534,7 @@ def row_even(points, cols: int, rows: int, mask: np.ndarray) -> dict | None:
             continue
         r0, r1 = idx[0], idx[-1]
         r0 = r0 + int(round(ROW_EVEN_SKIP * (r1 - r0)))
-        d = np.hypot(*np.diff(P[r0:r1 + 1], axis=0).T)
+        d = np.hypot(*np.diff(P[r0:r1 + 1], axis=0).T) / th[r0:r1]
         if len(d) < 6:
             continue
         hs.append(d)
@@ -544,6 +547,58 @@ def row_even(points, cols: int, rows: int, mask: np.ndarray) -> dict | None:
     if min(top, bot) < 1e-6:
         return None
     return {"ratio": round(max(top, bot) / min(top, bot), 2), "top_px": round(top, 1), "bottom_px": round(bot, 1)}
+
+
+COL_FORM_FAIL = 0.85  # a body's side cells this wide against its middle ones or more: printed flat (person's grids
+# 0.29-0.66, the machine's cylinder fit 0.46-0.77, the flat fit before it 1.03-1.15)
+COL_FORM_ROWS = (0.5, 0.85)  # the body's rows judged (shares of its rows on the piece): below the armpits, above the hem
+COL_FORM_SIDE = 0.12  # the share of each row's cells at either end counted as the sides
+
+
+def col_form(points, cols: int, rows: int, mask: np.ndarray) -> dict | None:
+    """A torso seen front / back is a cylinder: the cloth turns away toward the sides, so the template's columns
+    narrow there (the person, 2026-12-10: "thân và 2 bên ... hẹp dần về phía sát 2 bên để tạo hình khối 3d"; their
+    grids 25 px in the middle, 5-10 px at the sides). A grid spreading them evenly prints the body flat while every
+    seam check passes. {ratio (the side cells' mean width / the middle ones' median, per row, median over the rows),
+    rows}; None when too few rows lie across the piece."""
+    h, w = mask.shape
+    G = np.asarray(points, np.float64).reshape(rows + 1, cols + 1, 2)
+    on_rows = [r for r in range(rows + 1)
+               if mask[np.clip(np.round(G[r, :, 1]).astype(int), 0, h - 1),
+                       np.clip(np.round(G[r, :, 0]).astype(int), 0, w - 1)].sum() >= 4]
+    if len(on_rows) < 6:
+        return None
+    a, b = on_rows[0], on_rows[-1]
+    from fullprint import printfile
+    tw = np.diff(printfile.grid_st(cols, rows)[:cols + 1, 0])
+    out = []
+    for r in range(a + int(COL_FORM_ROWS[0] * (b - a)), a + int(COL_FORM_ROWS[1] * (b - a)) + 1):
+        P = G[r]
+        xi = np.clip(np.round(P).astype(int), 0, (w - 1, h - 1))
+        on = mask[xi[:, 1], xi[:, 0]]
+        # each cell's photo width over its template width (a saved grid's own `us` spacing, not an even lattice), and
+        # only the longest run of neighbouring cells lying on the piece: a pocket / a cord cutting the row must not
+        # join cells that are not neighbours
+        wd = np.hypot(*np.diff(P, axis=0).T) / np.maximum(tw, 1e-9)
+        ok = on[:-1] & on[1:]
+        idx = np.flatnonzero(ok)
+        if len(idx) < 8:
+            continue
+        # position in the row's on-piece extent, not in a list of valid cells: a pocket / a cord hole across the middle
+        # leaves the side cells where they are (they were joined to a middle cell, a "side" that was not one)
+        lo, hi = idx[0], idx[-1] + 1
+        span = hi - lo
+        n = max(1, int(COL_FORM_SIDE * span))
+        sd = np.concatenate([wd[lo:lo + n][ok[lo:lo + n]], wd[hi - n:hi][ok[hi - n:hi]]])
+        md = wd[lo + int(0.3 * span):lo + int(0.7 * span) + 1][ok[lo + int(0.3 * span):lo + int(0.7 * span) + 1]]
+        if len(sd) < 2 or len(md) < 3:
+            continue
+        mid = float(np.median(md))
+        if mid > 1e-6:
+            out.append(float(sd.mean()) / mid)
+    if len(out) < 3:
+        return None
+    return {"ratio": round(float(np.median(out)), 2), "rows": len(out)}
 
 
 HOOD_NECK_WIDE = 1.3  # under a hood: the neckline this many times wider (to the armpits' width) than the template's
@@ -692,6 +747,12 @@ def grid_check(points, cols: int, rows: int, mask: np.ndarray, seam: np.ndarray 
                 issues.append(f"các hàng thân cao không đều: nửa trên ~{rev['top_px']:.0f} px, nửa dưới "
                               f"~{rev['bottom_px']:.0f} px một hàng (gấp {rev['ratio']:.2f}; row_even): mốc nách lệch, "
                               "so với ảnh tham chiếu")
+        cf = col_form(P, cols, rows, mask)
+        if cf:
+            out["col_form"] = cf
+            if cf["ratio"] > COL_FORM_FAIL:
+                issues.append(f"thân in phẳng: ô sát sườn rộng {cf['ratio']:.2f} lần ô giữa (col_form): thân là khối "
+                              "trụ, cột phải hẹp dần về hai sườn - lưới đã lưu thì grid_reset về lưới máy; lưới máy mà vẫn phẳng thì báo not ok + agent_feedback, không spread/snap cho đều")
     if body and hood:
         hn = hood_neck(P, cols, rows, seam, box_wh)
         if hn:
@@ -1456,6 +1517,12 @@ def score_grid(c: dict) -> dict:
         sc -= min(30.0, 50 * (rev["ratio"] - ROW_EVEN_FAIL) + 10)
         if not any("row_even" in i for i in issues):
             issues.append(f"các hàng thân cao không đều (gấp {rev['ratio']:.2f}; row_even)")
+    cf = c.get("col_form") or {}
+    flat_off = (cf.get("ratio") or 0) > COL_FORM_FAIL
+    if flat_off:
+        sc -= min(30.0, 100 * (cf["ratio"] - COL_FORM_FAIL) + 10)
+        if not any("col_form" in i for i in issues):
+            issues.append(f"thân in phẳng, cột sườn rộng {cf['ratio']:.2f} lần cột giữa (col_form)")
     hn = c.get("hood_neck") or {}
     hood_off = (hn.get("wide") or 0) > HOOD_NECK_WIDE
     if hood_off:
@@ -1468,7 +1535,8 @@ def score_grid(c: dict) -> dict:
         issues.append(f"đoạn đường may lệch mép {run['median_px']:.0f} px liền quanh {run.get('worst_at')} (sides.run)")
     return {"score": _clamp(sc), "ok": bool(sc >= PASS and bad < FIT_FLIP_MAX and c.get("coverage", 1) >= FIT_COVER_MIN
                                             and not c.get("bunched") and not mirrored and not run_off
-                                            and not neck_off and not sag_off and not wing_off and not hood_off and not spot_off and not rows_off),
+                                            and not neck_off and not sag_off and not wing_off and not hood_off and not spot_off and not rows_off
+                                            and not flat_off),
             "issues": issues}
 
 
