@@ -8,7 +8,7 @@
 - Server thử nghiệm: chạy cổng khác (8093…) với `--root` là bản chép dữ liệu ở `/tmp/aop/...`, đừng ghi thử lên `jobs/aop`.
 - ruff chưa cài trên máy: không tự cài, báo là chưa chạy.
 - Hỏi trước khi gọi AI trả phí. Codex là 0đ (cache theo ảnh + prompt ở `.cache/codex`).
-- GitHub: remote `github` = `git@github.com:tung1998/mockup-generate-fullprint.git`, cần người dùng tạo repo trống trước khi push. Không push main từ shell.
+- Remote `origin` = Bitbucket `git@ssh.bitbucket.org:senprints/mockup-ai-generator-3d.git` (từ 2026-12-11; repo GitHub cũ không tồn tại). Push qua office (propose_action git_push).
 
 ## Luồng sản phẩm (app `/app`, 4 bước)
 1. **Chuẩn hoá: lớp áo + shadow**: AI làm áo trắng (40–60 s), bóng sáng tối = `shadow.png` (đen, Multiply) + `highlight.png` (trắng, Screen), lấy từ áo trắng nên đổi màu áo vẫn giữ nếp. Shadow áo nỉ đỏ nhạt là do chuẩn theo vùng sáng nhất, đừng tự tăng độ đậm.

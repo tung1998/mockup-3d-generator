@@ -9,7 +9,7 @@ Tách ra từ `mockup-generate` (trước đây là `mockgen/aop`). Package: `fu
 Cho AI cài: bảo nó đọc **[SETUP.md](SETUP.md)** và làm theo (có lệnh kiểm tra từng bước).
 
 ```bash
-git clone git@github.com:tung1998/mockup-generate-fullprint.git && cd mockup-generate-fullprint
+git clone git@ssh.bitbucket.org:senprints/mockup-ai-generator-3d.git && cd mockup-ai-generator-3d
 scripts/setup.sh          # uv + .venv + dữ liệu khởi tạo (seed/aop: template in, quy tắc prompt) + pytest
 .venv/bin/fullprint serve --port 8090 --root jobs/aop --read-root docs/samples --reload
 ```

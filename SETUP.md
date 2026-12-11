@@ -19,8 +19,8 @@ Không gọi AI trả phí khi chưa hỏi người dùng (Codex là 0đ).
 ## 1. Clone
 
 ```bash
-git clone git@github.com:tung1998/mockup-generate-fullprint.git
-cd mockup-generate-fullprint
+git clone git@ssh.bitbucket.org:senprints/mockup-ai-generator-3d.git
+cd mockup-ai-generator-3d
 ```
 
 ## 2. Cài (một lệnh)
