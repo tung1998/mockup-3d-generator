@@ -23,13 +23,13 @@ window.AopWarp = (() => {
     host.innerHTML = `<div class="aw">
       <div class="aw-bar"><b>Lưới · ${o.title || o.piece}</b>
         <label>Ô lưới <select data-k="n"><option>4</option><option>6</option><option selected>8</option><option>10</option><option>14</option></select></label>
-        <button data-k="undo" title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button><button data-k="reset">Đặt lại</button>
+        <button data-k="undo" title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button><button data-k="redo" title="Làm lại (Ctrl+Shift+Z / Ctrl+Y)">↷ Làm lại</button><button data-k="reset">Đặt lại</button>
         <span class="sp"></span><span class="msg" data-k="msg"></span>
         <button data-k="save" class="primary">Lưu lưới</button><button data-k="close">Đóng</button></div>
       <div class="aw-stage"><canvas></canvas><div class="aw-hint">Kéo điểm: design uốn ngay · mép mảnh giữ nguyên · thả chuột thì máy làm mượt lại (kéo tiếp không cần chờ)</div></div></div>`;
     const q = k => host.querySelector(`[data-k="${k}"]`), cv = host.querySelector('canvas'), ctx = cv.getContext('2d');
     const say = m => q('msg').textContent = m;
-    let layer = null, img = null, scale = 1, ox = 0, oy = 0, nodes = [], pins = [], hist = [], drag = null, busy = false, dirty = false;
+    let layer = null, img = null, scale = 1, ox = 0, oy = 0, nodes = [], pins = [], hist = [], fut = [], drag = null, busy = false, dirty = false;
     let srcPos = new Map(), again = false, queued = false;  // the points where the shown image has them; a newer edit waiting
     const nkey = nd => nd.i + ',' + nd.j;
 
@@ -150,7 +150,7 @@ window.AopWarp = (() => {
     cv.onpointerup = async () => {
       if (!drag) return; const drag0 = drag, nd = drag.node, moved = Math.hypot(nd.p[0] - drag.from[0], nd.p[1] - drag.from[1]) > 0.5; drag = null;
       if (!moved) { for (const {nd, from} of drag0.near) nd.p = from; draw(); return; }
-      hist.push(pins.map(p => ({src: p.src.slice(), dst: p.dst.slice()})));
+      hist.push(pins.map(p => ({src: p.src.slice(), dst: p.dst.slice()}))); fut = [];
       pins = pins.filter(x => !(Math.abs(x.src[0] - nd.u) < 1e-4 && Math.abs(x.src[1] - nd.v) < 1e-4));
       pins.push({src: [nd.u, nd.v], dst: [Math.round(nd.p[0] * 10) / 10, Math.round(nd.p[1] * 10) / 10]});
       await apply();
@@ -171,8 +171,9 @@ window.AopWarp = (() => {
       } while (again);
       busy = false;
     }
-    q('undo').onclick = async () => { if (!hist.length) return; pins = hist.pop(); await apply(); };
-    q('reset').onclick = async () => { if (!pins.length) return; hist.push(pins); pins = []; await apply(); };
+    q('undo').onclick = async () => { if (!hist.length) return; fut.push(pins); pins = hist.pop(); await apply(); };
+    q('redo').onclick = async () => { if (!fut.length) return; hist.push(pins); pins = fut.pop(); await apply(); };
+    q('reset').onclick = async () => { if (!pins.length) return; hist.push(pins); fut = []; pins = []; await apply(); };
     q('n').onchange = () => { buildNodes(); snapshot(); fit(); draw(); };
     q('save').onclick = async () => {
       if (busy) return; busy = true; say('đang lưu…');
@@ -181,7 +182,12 @@ window.AopWarp = (() => {
       busy = false;
     };
     q('close').onclick = () => { if (dirty && !confirm('Lưới chưa lưu — đóng vẫn giữ trong bản nháp. Đóng?')) return; host._awOff && host._awOff(); host.innerHTML = ''; o.onClose && o.onClose(); };
-    const key = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && host.isConnected && host.querySelector('.aw')) { e.preventDefault(); q('undo').click(); } };
+    const key = e => {
+      if (!(e.ctrlKey || e.metaKey) || !host.isConnected || !host.querySelector('.aw')) return;
+      const kk = e.key.toLowerCase();
+      if (kk === 'z') { e.preventDefault(); q(e.shiftKey ? 'redo' : 'undo').click(); }
+      else if (kk === 'y') { e.preventDefault(); q('redo').click(); }
+    };
     addEventListener('keydown', key);
     const ro = new ResizeObserver(() => { fit(); draw(); }); ro.observe(host.querySelector('.aw-stage'));
     host._awOff = () => { removeEventListener('keydown', key); ro.disconnect(); host._awOff = null; };
