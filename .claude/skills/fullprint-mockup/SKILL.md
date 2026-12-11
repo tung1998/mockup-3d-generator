@@ -66,6 +66,14 @@ belongs to the pieces. (`aop_view` base `photo` / `white` = the white photo; do 
      topstitch (dotted) line under the band; without grow the darker neck shadow inside pulls it in. The inside of
      the back collar seen above the neckline is collar too. To see stitches on a white
      garment, zoom 2-4x: the seam is the thin dark line + light ridge running the whole way, folds fade out.
+   - Armholes on a white garment are where the person corrects most (gold set 2026-12-10: 5 of the 5 biggest
+     corrections, borders 5-15 px off in either direction) and NO split measure flags them yet: the Codex trace and
+     its seated line are both 4-7 px off the person's border there, and both scores read 98-100. So never call an
+     armhole right because it sits on the traced line: zoom each armhole at scale >= 10 on base white, read the
+     lightness across it with `aop_pixels` (6-8 points every ~60 px), and put the border on the seam itself (a narrow
+     dip next to a bright 6-12 px seam-allowance ridge; with no visible seam, one smooth curve from the shoulder
+     corner of the outline to the underarm, not the trace's wobble). Whenever you see the trace or the seated line
+     off the real seam, log one agent_feedback kind=check with both x at the same y, even if no score flags it.
    - Never cut an occluder (necklace, strap, hand) out of a piece: a hole or a piece cut in two breaks its grid.
    - Borders are never ragged (harness): `seam`, `labels_drag` and `labels_apply` smooth piece / piece seams
      (Gaussian majority, sigma 5) and the garment outline (sigma 2) on their own. The check `ragged` (aop_issues,
