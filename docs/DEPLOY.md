@@ -131,3 +131,32 @@ App: `https://mockup3d.example.com/app`.
 - Giới hạn gói: Codex / Claude có hạn mức theo tài khoản; hết hạn mức thì job báo `usage_limit_reached`, chờ hạn mức
   hồi lại (không tự chuyển sang API trả phí).
 - Healthcheck: `curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8090/print-templates` (200).
+
+## 8. Docker (cách gọn nhất)
+
+Repo có sẵn `Dockerfile`, `docker-compose.yml`, `docker/entrypoint.sh`. Một container, một tiến trình (xem mục 1):
+không chạy nhiều replica.
+
+```bash
+git clone git@ssh.bitbucket.org:senprints/mockup-ai-generator-3d.git && cd mockup-ai-generator-3d
+echo "MOCKGEN_AOP_TOKEN=$(openssl rand -hex 32)" > .env        # giữ bí mật
+mkdir -p data auth/codex auth/claude && sudo chown -R 1000:1000 data auth
+docker compose up -d --build
+```
+
+- Image: Python 3.11 + Node 20 + `codex` + `claude`, chạy user `app` (uid 1000). Lần chạy đầu tự chép dữ liệu khởi tạo
+  (template in, quy tắc prompt) vào `./data`, không ghi đè.
+- Cổng: `127.0.0.1:8090`, nginx (mục 6) đứng trước.
+- Volume: `./data` (toàn bộ dữ liệu, backup), `./auth/codex`, `./auth/claude` (đăng nhập, bí mật).
+- Đăng nhập (một lần, người có tài khoản ChatGPT / Claude làm):
+  ```bash
+  docker compose run --rm -it --entrypoint codex fullprint login
+  docker compose run --rm -it --entrypoint claude fullprint
+  ```
+  hoặc chép `~/.codex`, `~/.claude` đã đăng nhập từ máy cá nhân vào `auth/codex`, `auth/claude`.
+- Kiểm tra: `docker compose ps` (healthy), rồi
+  `curl -s -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8090/settings/test/codex` (và `.../claude`).
+- Cập nhật: `git pull && docker compose up -d --build` (job đang chạy sẽ mất: chọn lúc rảnh).
+- Agent trong container gọi lại MCP của chính server qua `127.0.0.1:8090` kèm token (server tự đưa token cho agent).
+- Codex chạy agent ở chế độ sandbox read-only (Landlock/seccomp của Linux). Nếu log báo lỗi sandbox trong container,
+  thêm `security_opt: [seccomp:unconfined]` cho service (chỉ khi cần).
