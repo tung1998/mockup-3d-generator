@@ -174,6 +174,25 @@ class FalClient:
         out = self._image(self._call(self.image_model, payload, attempt))
         return out if aspect_ratio else crop_back(out, padded, box, image.size)
 
+    def edit_images(self, images: list[Image.Image], prompt: str, image_size: str | None = None, attempt: int = 0,
+                    **_) -> Image.Image:
+        """Several input pictures (step 3's reference: the white photo + the numbered template), the first one is
+        edited: the output takes its shape and is cropped back to it. Nano Banana and Seedream read `image_urls`;
+        Flux Kontext takes one picture only."""
+        if not images:
+            raise FalError("edit_images: no picture")
+        if "kontext" in self.image_model:
+            raise FalError(f"{self.image_model} takes one picture: pick nano-banana / seedream on the setup page")
+        first = images[0]
+        ratios, quality = _ratios(self.image_model), image_size or self.image_size
+        ratio = closest_shape(first, ratios)
+        padded, box = pad_to(first, ratios[ratio])
+        payload = {"prompt": prompt, "image_urls": [_data_uri(padded)] + [_data_uri(im) for im in images[1:]],
+                   "num_images": 1, "aspect_ratio": ratio, "resolution": quality,
+                   "image_size": _pixels(ratios[ratio], quality), "output_format": "png", "sync_mode": True}
+        out = self._image(self._call(self.image_model, payload, attempt))
+        return crop_back(out, padded, box, first.size)
+
     def vision_json(self, images: list[Image.Image], prompt: str, schema: dict, attempt: int = 0,
                     thinking: str | None = None):
         """The router's OpenAI-compatible chat endpoint with a `json_schema` response_format: `content` is the JSON

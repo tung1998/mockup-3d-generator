@@ -299,7 +299,7 @@ def make_router(get_service: Callable[[Request], Service], prefix: str = "", dep
     @route("POST", "/templates/{template_id}/seam-lines")
     async def seam_lines(request, template_id):
         b = await body(request)
-        return await call(lambda: svc(request).seam_lines_job(template_id, b.get("provider", "codex"),
+        return await call(lambda: svc(request).seam_lines_job(template_id, b.get("provider", ""),
                                                               fresh=bool(b.get("fresh", False))))
 
     @route("POST", "/templates/{template_id}/labels/drag")

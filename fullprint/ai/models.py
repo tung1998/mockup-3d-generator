@@ -130,9 +130,16 @@ def _compat(getter: Getter) -> list[str]:
     return sorted(m["id"] for m in resp.get("data", []) if m.get("id"))
 
 
+FAL_PLATFORM = "https://api.fal.ai/v1"  # fal's platform API: its model list answers 401 to a wrong key (free)
+
+
 def _fal(getter: Getter) -> list[str]:
-    if not os.environ.get("FAL_KEY"):
+    """fal has no per-key list of the edit models: the key is checked against the platform's model list (a wrong
+    key: 401, nothing generated, nothing billed), then the photo edit models below are offered."""
+    key = os.environ.get("FAL_KEY")
+    if not key:
         raise RuntimeError("FAL_KEY is not set")
+    getter(f"{FAL_PLATFORM}/models?limit=1", {"Authorization": f"Key {key}"})
     return FAL_MODELS
 
 

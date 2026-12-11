@@ -2554,21 +2554,22 @@ class Service:
         m = np.asarray(Image.open(f).convert("L"))
         return m if m.shape == tuple(shape[:2]) else None
 
-    def seam_lines(self, template_id: str, provider: str = "codex", client=None, fresh: bool = False) -> dict:
+    def seam_lines(self, template_id: str, provider: str = "", client=None, fresh: bool = False) -> dict:
         """The image model traces every sewn seam on the white photo (seamlines.py, Codex 0đ, ~60 s), saved as
-        seamlines.png; labels_refine seam and labels_apply then follow it, the split check scores off_seam."""
+        seamlines.png; labels_refine seam and labels_apply then follow it, the split check scores off_seam.
+        `provider` empty: the setup page's image provider (as steps 1 and 2; it was always Codex)."""
         from fullprint import seamlines
         from fullprint.ai import codex as codex_mod
         pixels, t, d, photo, lab = self._pix(template_id)
         if client is None:
-            client = self._ai_client(provider)
+            client = self._ai_client(provider or self.settings()["image"]["provider"])
         with codex_mod.fresh(bool(fresh)):
             m, info = seamlines.draw(client, self._base(t, d, photo, "white") if (d / "white.png").is_file() else photo,
                                      lab, seamlines.PROMPT + prompt_rules.suffix(self.root, "seamlines"))
         Image.fromarray(m).save(d / "seamlines.png")
         return {**info, "file": "seamlines.png", "off_seam_px": int(seamlines.off_lines(lab, m).sum())}
 
-    def seam_lines_job(self, template_id: str, provider: str = "codex", fresh: bool = False) -> dict:
+    def seam_lines_job(self, template_id: str, provider: str = "", fresh: bool = False) -> dict:
         """seam_lines as a job (~60-120 s): jobs_wait for its result."""
         self._dir(template_id)
         return self.submit("seamlines", lambda _job: self.seam_lines(template_id, provider, fresh=fresh))
