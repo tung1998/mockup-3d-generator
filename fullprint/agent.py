@@ -162,6 +162,9 @@ score passes. End with its short report line (say how many labels you used)."""
 RULES = REPO / ".claude" / "skills" / "fullprint-edit" / "rules.md"
 
 
+TOKEN_ENV = "MOCKGEN_AOP_TOKEN"  # the server's token (fullprint serve sets it): the agent's MCP calls carry it
+
+
 def rules_text() -> str:
     """The person's decisions and the known pitfalls for editing a mockup: given to every run (the runs have only
     the MCP tools, they cannot open the file)."""
@@ -170,7 +173,10 @@ def rules_text() -> str:
 
 def claude_cmd(settings: dict, prompt: str, model: str) -> list[str]:
     a = settings["agent"]
-    mcp = json.dumps({"mcpServers": {"fullprint": {"type": "http", "url": a["mcp_url"]}}})
+    server = {"type": "http", "url": a["mcp_url"]}
+    if os.environ.get(TOKEN_ENV):  # a server started with a token turns away an agent that does not send it
+        server["headers"] = {"Authorization": f"Bearer {os.environ[TOKEN_ENV]}"}
+    mcp = json.dumps({"mcpServers": {"fullprint": server}})
     cmd = [shutil.which(a["command"]) or a["command"], "-p", prompt, "--output-format", "json",
            "--mcp-config", mcp, "--strict-mcp-config", "--allowedTools", "mcp__fullprint",
            "--permission-mode", "dontAsk"]
@@ -205,6 +211,8 @@ def codex_cmd(settings: dict, model: str, out: Path) -> list[str]:
            "--json", "-C", str(REPO), "-c", f'mcp_servers.fullprint.url="{a["mcp_url"]}"',
            "-c", f'mcp_servers.fullprint.tool_timeout_sec={a["timeout_s"]}', "-c", 'approval_policy="never"',
            "-o", str(out)]
+    if os.environ.get(TOKEN_ENV):
+        cmd[-2:-2] = ["-c", f'mcp_servers.fullprint.bearer_token_env_var="{TOKEN_ENV}"']
     if model:
         cmd += ["-m", model]
     return cmd + ["-"]

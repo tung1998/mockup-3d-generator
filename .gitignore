@@ -7,3 +7,5 @@ jobs/
 *.log
 .DS_Store
 .playwright-mcp/
+data/
+auth/

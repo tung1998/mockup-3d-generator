@@ -2,6 +2,7 @@
 HTTP, stateless JSON) and the web editor at `/editor`, no database. With a token (`--token` / MOCKGEN_AOP_TOKEN) every call needs
 `Authorization: Bearer <token>`; without one it is meant for 127.0.0.1 only."""
 import hmac
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -34,6 +35,8 @@ def app_from_env() -> FastAPI:
 def create_app(root: Path, read_roots: list[Path] | None = None, token: str | None = None,
                service: Service | None = None) -> FastAPI:
     svc = service or Service(root, read_roots)
+    if token:  # the agents this server starts (claude / codex) call its MCP back with it
+        os.environ["MOCKGEN_AOP_TOKEN"] = token
     server = MCPServer("fullprint", title="Full-print (AOP) mockups", instructions=mcp_tools.INSTRUCTIONS,
                        log_level="WARNING")
 

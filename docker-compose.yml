@@ -1,0 +1,17 @@
+# docker compose up -d --build   (token in .env: MOCKGEN_AOP_TOKEN=...)
+services:
+  fullprint:
+    build: .
+    image: fullprint:latest
+    restart: unless-stopped
+    environment:
+      MOCKGEN_AOP_TOKEN: ${MOCKGEN_AOP_TOKEN:?set MOCKGEN_AOP_TOKEN in .env}
+    ports:
+      - "127.0.0.1:8090:8090"      # nginx (TLS) in front; do not publish on 0.0.0.0
+    volumes:
+      - ./data:/data               # every mockup, template, setting (back it up)
+      - ./auth/codex:/home/app/.codex     # codex login (ChatGPT plan)
+      - ./auth/claude:/home/app/.claude   # claude login (Claude plan)
+    deploy:
+      resources:
+        limits: {cpus: "8", memory: 16g}

@@ -253,7 +253,8 @@ def test_rest_refusals(client):
     assert r.status_code == 422 and "no printable piece" in r.json()["error"]
 
 
-def test_token(tmp_path):
+def test_token(tmp_path, monkeypatch):
+    monkeypatch.delenv("MOCKGEN_AOP_TOKEN", raising=False)  # create_app sets it for its agents
     with TestClient(create_app(tmp_path / "aop", token="s3cret")) as c:
         assert c.get("/templates").status_code == 401
         assert c.get("/templates", headers={"authorization": "Bearer s3cret"}).status_code == 200
